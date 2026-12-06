@@ -6351,6 +6351,89 @@ _Generated via Rentora Platform._`);
   }
 
   // ==========================================================================
+  // 13B. MOBILE APP SHOWCASE GALLERY & LIGHTBOX CONTROLLER
+  // ==========================================================================
+  let activeShowcaseLightboxIdx = 0;
+
+  function getVisibleShowcaseCards() {
+    return Array.from(document.querySelectorAll('#appShowcaseTrack .phone-mockup-wrapper:not(.is-hidden)'));
+  }
+
+  window.filterAppShowcase = function (category, btnEl) {
+    document.querySelectorAll('.showcase-filter-btn').forEach(b => b.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+
+    document.querySelectorAll('#appShowcaseTrack .phone-mockup-wrapper').forEach(card => {
+      const match = category === 'all' || card.dataset.category === category;
+      card.classList.toggle('is-hidden', !match);
+    });
+
+    const track = document.getElementById('appShowcaseTrack');
+    if (track) track.scrollTo({ left: 0, behavior: 'smooth' });
+  };
+
+  window.scrollAppShowcase = function (direction) {
+    const track = document.getElementById('appShowcaseTrack');
+    if (!track) return;
+    track.scrollBy({ left: direction * 310, behavior: 'smooth' });
+  };
+
+  window.toggleShowcaseLayout = function () {
+    const track = document.getElementById('appShowcaseTrack');
+    const wrapper = document.getElementById('showcaseCarouselWrapper');
+    const btn = document.getElementById('showcaseLayoutToggleBtn');
+    if (!track || !wrapper || !btn) return;
+
+    const isGrid = track.classList.toggle('grid-mode');
+    wrapper.classList.toggle('is-grid', isGrid);
+    const labelSpan = btn.querySelector('span');
+    if (labelSpan) labelSpan.textContent = isGrid ? 'Carousel View' : 'Grid View';
+  };
+
+  function renderShowcaseLightbox(visibleCards, pos) {
+    const card = visibleCards[pos];
+    if (!card) return;
+
+    const img = card.querySelector('.phone-screen-img');
+    const badge = card.querySelector('.phone-step-badge');
+    const title = card.querySelector('.phone-caption-title');
+    const desc = card.querySelector('.phone-caption-sub');
+
+    const lbImg = document.getElementById('lightboxImage');
+    const lbBadge = document.getElementById('lightboxStepBadge');
+    const lbTitle = document.getElementById('lightboxTitle');
+    const lbDesc = document.getElementById('lightboxDesc');
+    const lbCounter = document.getElementById('lightboxCounter');
+
+    if (lbImg && img) {
+      lbImg.src = img.getAttribute('src') || '';
+      lbImg.alt = img.getAttribute('alt') || 'Rentora App Screen';
+    }
+    if (lbBadge && badge) lbBadge.textContent = badge.textContent;
+    if (lbTitle && title) lbTitle.textContent = title.textContent;
+    if (lbDesc && desc) lbDesc.textContent = desc.textContent;
+    if (lbCounter) lbCounter.textContent = `${pos + 1} / ${visibleCards.length}`;
+  }
+
+  window.openShowcaseLightbox = function (rawIndex) {
+    const visibleCards = getVisibleShowcaseCards();
+    if (!visibleCards.length) return;
+
+    const foundPos = visibleCards.findIndex(c => Number(c.dataset.index) === Number(rawIndex));
+    activeShowcaseLightboxIdx = foundPos >= 0 ? foundPos : 0;
+    renderShowcaseLightbox(visibleCards, activeShowcaseLightboxIdx);
+    openModal('modalAppScreenPreview');
+  };
+
+  window.stepShowcaseLightbox = function (delta) {
+    const visibleCards = getVisibleShowcaseCards();
+    if (!visibleCards.length) return;
+
+    activeShowcaseLightboxIdx = (activeShowcaseLightboxIdx + delta + visibleCards.length) % visibleCards.length;
+    renderShowcaseLightbox(visibleCards, activeShowcaseLightboxIdx);
+  };
+
+  // ==========================================================================
   // 14. TOAST NOTIFICATIONS & MODAL CONTROLLERS
   // ==========================================================================
   function showToast(msg, type = 'info') {
@@ -6436,6 +6519,14 @@ _Generated via Rentora Platform._`);
       window.addEventListener('scroll', onScroll, { passive: true });
       onScroll(); // run once on init to set correct state
     }
+
+    document.addEventListener('keydown', (e) => {
+      const lbModal = document.getElementById('modalAppScreenPreview');
+      if (!lbModal || !lbModal.classList.contains('active')) return;
+      if (e.key === 'Escape') closeModal('modalAppScreenPreview');
+      if (e.key === 'ArrowLeft') stepShowcaseLightbox(-1);
+      if (e.key === 'ArrowRight') stepShowcaseLightbox(1);
+    });
   }
 
   if (document.readyState === 'loading') {

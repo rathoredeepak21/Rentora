@@ -259,33 +259,235 @@
         <div class="section-header">
           <span class="section-tag">Native Android App Showcase</span>
           <h2 class="section-title">Actual Screens From The Rentora Mobile App</h2>
-          <p class="section-desc">Inspect genuine, live interfaces captured directly from the Rentora Landlord Android application.</p>
+          <p class="section-desc">Explore all 14 live screens from the Rentora Landlord Android app — from Google Sign-In and property setup to submeter billing and PDF invoices.</p>
         </div>
 
-        <div class="phone-mockups-container">
-          <!-- Screen 1: Vacation & Settlement -->
-          <div class="phone-mockup-wrapper">
-            <div class="phone-device-frame">
-              <div class="phone-notch-bar"></div>
-              <img src="./assets/images/app-screen-vacate.jpg" alt="Rentora Android Mobile App Move-Out Vacation Screen" class="phone-screen-img" loading="lazy">
+        <!-- Category Filter & View Controls -->
+        <div class="showcase-toolbar">
+          <div class="showcase-filter-tabs" role="tablist" aria-label="App Screen Categories">
+            <button type="button" class="showcase-filter-btn active" data-category="all" onclick="filterAppShowcase('all', this)">All Screens <span class="showcase-count-pill">14</span></button>
+            <button type="button" class="showcase-filter-btn" data-category="auth" onclick="filterAppShowcase('auth', this)">Auth &amp; Dashboard <span class="showcase-count-pill">4</span></button>
+            <button type="button" class="showcase-filter-btn" data-category="property" onclick="filterAppShowcase('property', this)">Properties &amp; Units <span class="showcase-count-pill">4</span></button>
+            <button type="button" class="showcase-filter-btn" data-category="tenant" onclick="filterAppShowcase('tenant', this)">Tenants <span class="showcase-count-pill">3</span></button>
+            <button type="button" class="showcase-filter-btn" data-category="billing" onclick="filterAppShowcase('billing', this)">Billing &amp; PDF <span class="showcase-count-pill">3</span></button>
+          </div>
+          <button type="button" id="showcaseLayoutToggleBtn" class="btn btn-secondary btn-sm showcase-layout-btn" onclick="toggleShowcaseLayout()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+            <span>Grid View</span>
+          </button>
+        </div>
+
+        <!-- Carousel / Grid Container -->
+        <div class="showcase-carousel-wrapper" id="showcaseCarouselWrapper">
+          <button type="button" id="showcasePrevBtn" class="showcase-nav-btn showcase-nav-prev" onclick="scrollAppShowcase(-1)" aria-label="Previous screens">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          </button>
+
+          <div class="phone-mockups-track" id="appShowcaseTrack">
+            <!-- Screen 1: Sign In -->
+            <div class="phone-mockup-wrapper" data-category="auth" data-index="0" onclick="openShowcaseLightbox(0)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-signin.jpg" alt="Rentora Android App Sign In Screen" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 01 • Sign In</span>
+                <h3 class="phone-caption-title">Landlord Sign In</h3>
+                <p class="phone-caption-sub">Clean dark-mode login with email &amp; password authentication for property owners.</p>
+              </div>
             </div>
-            <div class="phone-caption-box">
-              <h3 class="phone-caption-title">Instant Move-Out Proration</h3>
-              <p class="phone-caption-sub">Exact day calculation, electricity units tariff billing, security deposit adjustment, and live payable balance.</p>
+
+            <!-- Screen 2: Sign Up -->
+            <div class="phone-mockup-wrapper" data-category="auth" data-index="1" onclick="openShowcaseLightbox(1)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-signup.jpg" alt="Rentora Android App Sign Up Screen" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 02 • Sign Up</span>
+                <h3 class="phone-caption-title">Create Landlord Account</h3>
+                <p class="phone-caption-sub">Fast onboarding with full name, email, password, and optional mobile number.</p>
+              </div>
+            </div>
+
+            <!-- Screen 3: Google Sign-In -->
+            <div class="phone-mockup-wrapper" data-category="auth" data-index="2" onclick="openShowcaseLightbox(2)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-google-signin.jpg" alt="Rentora Android App One-Tap Google Sign-In" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 03 • One-Tap Auth</span>
+                <h3 class="phone-caption-title">Continue with Google</h3>
+                <p class="phone-caption-sub">Instant Google account picker for effortless multi-device cloud synchronization.</p>
+              </div>
+            </div>
+
+            <!-- Screen 4: Dashboard -->
+            <div class="phone-mockup-wrapper" data-category="auth" data-index="3" onclick="openShowcaseLightbox(3)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-dashboard.jpg" alt="Rentora Android App Landlord Dashboard" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 04 • Overview</span>
+                <h3 class="phone-caption-title">Real-Time Dashboard</h3>
+                <p class="phone-caption-sub">Live summary of properties, units, active tenants, monthly invoicing, and quick actions.</p>
+              </div>
+            </div>
+
+            <!-- Screen 5: Add Property -->
+            <div class="phone-mockup-wrapper" data-category="property" data-index="4" onclick="openShowcaseLightbox(4)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-add-property.jpg" alt="Rentora Android App Add Property Screen" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 05 • Property Setup</span>
+                <h3 class="phone-caption-title">Add Property &amp; Defaults</h3>
+                <p class="phone-caption-sub">Configure Flat, Room, Shop, House, or Office properties with default rent &amp; utility tariffs.</p>
+              </div>
+            </div>
+
+            <!-- Screen 6: Property Rules -->
+            <div class="phone-mockup-wrapper" data-category="property" data-index="5" onclick="openShowcaseLightbox(5)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-property-rules.jpg" alt="Rentora Android App Property Rules Configuration" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 06 • House Rules</span>
+                <h3 class="phone-caption-title">Property &amp; Custom Rules</h3>
+                <p class="phone-caption-sub">Select default rules or add custom guidelines synced directly to the Tenant App.</p>
+              </div>
+            </div>
+
+            <!-- Screen 7: Add Unit -->
+            <div class="phone-mockup-wrapper" data-category="property" data-index="6" onclick="openShowcaseLightbox(6)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-add-unit.jpg" alt="Rentora Android App Add Unit Screen" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 07 • Unit Setup</span>
+                <h3 class="phone-caption-title">Add Unit with Auto-Prefill</h3>
+                <p class="phone-caption-sub">Create rooms or flats quickly with property default monthly rent prefilled automatically.</p>
+              </div>
+            </div>
+
+            <!-- Screen 8: Unit Details Filled -->
+            <div class="phone-mockup-wrapper" data-category="property" data-index="7" onclick="openShowcaseLightbox(7)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-unit-filled.jpg" alt="Rentora Android App Unit Meter Mapping" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 08 • Meter Mapping</span>
+                <h3 class="phone-caption-title">Unit &amp; Meter Assignment</h3>
+                <p class="phone-caption-sub">Assign unit numbers, floor levels, monthly rent, and electricity meter IDs in seconds.</p>
+              </div>
+            </div>
+
+            <!-- Screen 9: Add Tenant -->
+            <div class="phone-mockup-wrapper" data-category="tenant" data-index="8" onclick="openShowcaseLightbox(8)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-add-tenant.jpg" alt="Rentora Android App Add Tenant Form" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 09 • Tenant Profile</span>
+                <h3 class="phone-caption-title">Add Tenant &amp; ID Proof</h3>
+                <p class="phone-caption-sub">Capture tenant phone, gender, occupation, member count stepper, and ID proof type.</p>
+              </div>
+            </div>
+
+            <!-- Screen 10: Tenant Filled -->
+            <div class="phone-mockup-wrapper" data-category="tenant" data-index="9" onclick="openShowcaseLightbox(9)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-tenant-filled.jpg" alt="Rentora Android App Tenant Details Filled" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 10 • Resident Info</span>
+                <h3 class="phone-caption-title">Complete Tenant Roster</h3>
+                <p class="phone-caption-sub">Structured resident record ready to be assigned to any vacant room or flat.</p>
+              </div>
+            </div>
+
+            <!-- Screen 11: Tenant Unit & Billing Setup -->
+            <div class="phone-mockup-wrapper" data-category="tenant" data-index="10" onclick="openShowcaseLightbox(10)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-tenant-billing.jpg" alt="Rentora Android App Tenant Unit and Electricity Tariff Setup" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 11 • Move-In &amp; Tariff</span>
+                <h3 class="phone-caption-title">Unit &amp; Electricity Setup</h3>
+                <p class="phone-caption-sub">Set move-in date, monthly rent, security deposit, and unit-based electricity tariff.</p>
+              </div>
+            </div>
+
+            <!-- Screen 12: Create Bill Step 1 -->
+            <div class="phone-mockup-wrapper" data-category="billing" data-index="11" onclick="openShowcaseLightbox(11)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-create-bill-unit.jpg" alt="Rentora Android App Create Bill Step 1 Unit Selection" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 12 • Create Bill (1/3)</span>
+                <h3 class="phone-caption-title">Select Occupied Unit</h3>
+                <p class="phone-caption-sub">3-step guided billing wizard automatically loads the assigned tenant and move-in date.</p>
+              </div>
+            </div>
+
+            <!-- Screen 13: Create Bill Step 2 -->
+            <div class="phone-mockup-wrapper" data-category="billing" data-index="12" onclick="openShowcaseLightbox(12)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-create-bill-charges.jpg" alt="Rentora Android App Create Bill Step 2 Meter Readings" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 13 • Create Bill (2/3)</span>
+                <h3 class="phone-caption-title">Meter Readings &amp; Units</h3>
+                <p class="phone-caption-sub">Enter current meter reading to auto-compute consumed units and exact electricity charges.</p>
+              </div>
+            </div>
+
+            <!-- Screen 14: Bill Details -->
+            <div class="phone-mockup-wrapper" data-category="billing" data-index="13" onclick="openShowcaseLightbox(13)">
+              <div class="phone-device-frame">
+                <div class="phone-notch-bar"></div>
+                <img src="./assets/images/app-screen-bill-details.jpg" alt="Rentora Android App Bill Details and PDF Share" class="phone-screen-img" loading="lazy">
+                <div class="phone-zoom-pill">Click to zoom</div>
+              </div>
+              <div class="phone-caption-box">
+                <span class="phone-step-badge">Step 14 • Invoice &amp; Share</span>
+                <h3 class="phone-caption-title">Bill Details &amp; PDF Share</h3>
+                <p class="phone-caption-sub">Inspect itemized dues, record payments, or share official PDFs directly via WhatsApp.</p>
+              </div>
             </div>
           </div>
 
-          <!-- Screen 2: PDF Settlement Statement -->
-          <div class="phone-mockup-wrapper">
-            <div class="phone-device-frame">
-              <div class="phone-notch-bar"></div>
-              <img src="./assets/images/app-screen-settlement.png" alt="Rentora Android Mobile App Settlement Statement and PDF Sharing Screen" class="phone-screen-img" loading="lazy">
-            </div>
-            <div class="phone-caption-box">
-              <h3 class="phone-caption-title">Itemized Statement & PDF Sharing</h3>
-              <p class="phone-caption-sub">Comprehensive financial summary with official PDF settlement statements shareable directly via WhatsApp or email.</p>
-            </div>
-          </div>
+          <button type="button" id="showcaseNextBtn" class="showcase-nav-btn showcase-nav-next" onclick="scrollAppShowcase(1)" aria-label="Next screens">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </div>
+
+        <div class="showcase-hint-bar">
+          <span>Swipe or use arrows to browse all 14 screens • Click any phone frame to view full-size</span>
         </div>
       </div>
     </section>
@@ -2765,6 +2967,42 @@
           <button type="submit" id="recordSettlementTxSubmitBtn" class="btn btn-emerald btn-sm">Confirm Transaction</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- APP SCREENSHOT LIGHTBOX PREVIEW MODAL -->
+  <div id="modalAppScreenPreview" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
+    <div class="modal-container showcase-lightbox-modal">
+      <div class="modal-header">
+        <div class="modal-title" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <span class="phone-step-badge" id="lightboxStepBadge">Step 01</span>
+          <span id="lightboxTitle">Screen Preview</span>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalAppScreenPreview')" aria-label="Close preview">&times;</button>
+      </div>
+      <div class="modal-body showcase-lightbox-body">
+        <button type="button" class="lightbox-arrow-btn" onclick="stepShowcaseLightbox(-1)" aria-label="Previous screenshot">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+        </button>
+        <div class="lightbox-phone-stage">
+          <div class="phone-device-frame lightbox-phone-frame">
+            <div class="phone-notch-bar"></div>
+            <img id="lightboxImage" src="" alt="Rentora App Screen Preview" class="phone-screen-img">
+          </div>
+          <p id="lightboxDesc" class="lightbox-caption-desc"></p>
+        </div>
+        <button type="button" class="lightbox-arrow-btn" onclick="stepShowcaseLightbox(1)" aria-label="Next screenshot">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        </button>
+      </div>
+      <div class="modal-footer" style="justify-content: space-between;">
+        <span id="lightboxCounter" style="font-size: 0.85rem; color: var(--text-secondary); font-weight: 600;">1 / 14</span>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="stepShowcaseLightbox(-1)">Prev</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="stepShowcaseLightbox(1)">Next</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="closeModal('modalAppScreenPreview')">Close</button>
+        </div>
+      </div>
     </div>
   </div>
 
