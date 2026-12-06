@@ -6434,6 +6434,123 @@ _Generated via Rentora Platform._`);
   };
 
   // ==========================================================================
+  // 13C. APK DOWNLOAD HANDLER (LANDLORD & TENANT APPS)
+  // ==========================================================================
+  function setDownloadStatus(statusEl, message, type) {
+    if (!statusEl) return;
+    statusEl.classList.remove('is-visible', 'is-info', 'is-success', 'is-error');
+    if (!message) {
+      statusEl.textContent = '';
+      return;
+    }
+    statusEl.textContent = message;
+    statusEl.classList.add('is-visible', `is-${type || 'info'}`);
+  }
+
+  window.handleApkDownload = async function (event, anchorEl) {
+    if (!anchorEl) return true;
+
+    const apkUrl = anchorEl.getAttribute('data-apk-url') || anchorEl.getAttribute('href');
+    const apkName = anchorEl.getAttribute('data-apk-name') || anchorEl.getAttribute('download') || 'Rentora.apk';
+    const appLabel = anchorEl.getAttribute('data-app-label') || 'Rentora App';
+    const statusTargetId = anchorEl.getAttribute('data-status-target');
+    const statusEl = statusTargetId ? document.getElementById(statusTargetId) : null;
+
+    if (!apkUrl) {
+      if (event) event.preventDefault();
+      setDownloadStatus(statusEl, `Download link unavailable for ${appLabel}.`, 'error');
+      showToast(`Download link unavailable for ${appLabel}.`, 'error');
+      return false;
+    }
+
+    if (anchorEl.dataset.downloading === 'true') {
+      if (event) event.preventDefault();
+      return false;
+    }
+
+    // For local file:// previews, allow native <a download> to handle directly
+    if (window.location.protocol === 'file:') {
+      setDownloadStatus(statusEl, `Starting ${apkName} download...`, 'success');
+      showToast(`Starting ${appLabel} APK download...`, 'success');
+      return true;
+    }
+
+    if (event) event.preventDefault();
+
+    const labelEl = anchorEl.querySelector('.btn-download-label');
+    const iconEl = anchorEl.querySelector('.btn-download-icon');
+    const originalLabel = labelEl ? labelEl.textContent : '';
+    const originalIconHtml = iconEl ? iconEl.outerHTML : '';
+
+    anchorEl.dataset.downloading = 'true';
+    anchorEl.classList.add('is-loading');
+    anchorEl.setAttribute('aria-busy', 'true');
+
+    if (iconEl) {
+      const spinner = document.createElement('span');
+      spinner.className = 'download-spinner';
+      spinner.setAttribute('aria-hidden', 'true');
+      iconEl.replaceWith(spinner);
+    }
+    if (labelEl) labelEl.textContent = 'Preparing APK...';
+    setDownloadStatus(statusEl, `Verifying ${apkName}...`, 'info');
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+    try {
+      let res = await fetch(apkUrl, {
+        method: 'HEAD',
+        cache: 'no-store',
+        signal: controller.signal
+      });
+
+      if (res.status === 405) {
+        res = await fetch(apkUrl, {
+          method: 'GET',
+          headers: { Range: 'bytes=0-0' },
+          cache: 'no-store',
+          signal: controller.signal
+        });
+      }
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || contentType.includes('text/html')) {
+        throw new Error(`File unavailable (HTTP ${res.status})`);
+      }
+
+      const triggerLink = document.createElement('a');
+      triggerLink.href = apkUrl;
+      triggerLink.download = apkName;
+      triggerLink.style.display = 'none';
+      document.body.appendChild(triggerLink);
+      triggerLink.click();
+      triggerLink.remove();
+
+      setDownloadStatus(statusEl, `Download started: ${apkName}. Check your browser downloads.`, 'success');
+      showToast(`Downloading ${appLabel} (${apkName})...`, 'success');
+    } catch (err) {
+      const reason = err && err.name === 'AbortError'
+        ? 'Request timed out. Please try again.'
+        : (err && err.message ? err.message : 'Unable to reach download server.');
+      setDownloadStatus(statusEl, `Download failed for ${appLabel}: ${reason}`, 'error');
+      showToast(`Could not start ${appLabel} download. ${reason}`, 'error');
+    } finally {
+      clearTimeout(timeoutId);
+      const currentSpinner = anchorEl.querySelector('.download-spinner');
+      if (currentSpinner && originalIconHtml) {
+        currentSpinner.outerHTML = originalIconHtml;
+      }
+      if (labelEl) labelEl.textContent = originalLabel;
+      anchorEl.classList.remove('is-loading');
+      anchorEl.setAttribute('aria-busy', 'false');
+      anchorEl.dataset.downloading = 'false';
+    }
+
+    return false;
+  };
+
+  // ==========================================================================
   // 14. TOAST NOTIFICATIONS & MODAL CONTROLLERS
   // ==========================================================================
   function showToast(msg, type = 'info') {

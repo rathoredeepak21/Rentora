@@ -37,6 +37,11 @@ const server = http.createServer((req, res) => {
       'Cache-Control': 'no-cache',
     });
 
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+
     const stream = fs.createReadStream(filePath);
     stream.pipe(res);
   });

@@ -653,42 +653,99 @@
     <!-- Download Center Section -->
     <section id="download" class="section" style="padding-top: 40px; padding-bottom: 90px;">
       <div class="container">
-        <div class="download-box">
-          <div>
+        <div class="download-box download-box-dual">
+          <div class="download-section-header">
             <div class="download-badge">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              OFFICIAL ANDROID RELEASE
+              OFFICIAL ANDROID RELEASES
             </div>
             <h2 class="download-title">Get Rentora for Android</h2>
-            <p class="download-text">
-              Directly download and install the latest APK. No Google Play account required. Complete with all vacation handling, PDF sharing, and meter calculation enhancements.
+            <p class="download-text" style="margin-bottom: 0;">
+              Directly download and install the dedicated Android APK for Landlords or Tenants. No Google Play account required.
             </p>
-            <div class="download-actions">
-              <a href="./downloads/Rentora_v1.3.2.apk" class="btn btn-emerald btn-lg" download>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                Download Rentora_v1.3.2.apk
-              </a>
-              <span class="apk-meta-badge">Version 1.3.2 (Build 22) • 94.9 MB • Android 8.0+</span>
-            </div>
           </div>
 
-          <div class="qr-card">
-            <div class="qr-code-box">
-              <svg width="120" height="120" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="1.5">
-                <rect x="2" y="2" width="8" height="8" rx="1" fill="#111827"/>
-                <rect x="14" y="2" width="8" height="8" rx="1" fill="#111827"/>
-                <rect x="2" y="14" width="8" height="8" rx="1" fill="#111827"/>
-                <rect x="4" y="4" width="4" height="4" fill="#FFFFFF"/>
-                <rect x="16" y="4" width="4" height="4" fill="#FFFFFF"/>
-                <rect x="4" y="16" width="4" height="4" fill="#FFFFFF"/>
-                <rect x="14" y="14" width="3" height="3" fill="#111827"/>
-                <rect x="19" y="14" width="3" height="3" fill="#111827"/>
-                <rect x="14" y="19" width="8" height="3" fill="#111827"/>
-                <rect x="11" y="5" width="2" height="5" fill="#111827"/>
-                <rect x="5" y="11" width="5" height="2" fill="#111827"/>
-              </svg>
-            </div>
-            <div class="qr-label">Scan to Download on Phone</div>
+          <div class="download-cards-grid">
+            <!-- Card 1: Rentora Landlord App -->
+            <article class="download-app-card download-card-landlord">
+              <div class="download-card-top">
+                <div class="download-app-icon download-icon-landlord" aria-hidden="true">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 21h18"></path>
+                    <path d="M5 21V7l8-4v18"></path>
+                    <path d="M19 21V11l-6-4"></path>
+                    <path d="M9 9v.01"></path>
+                    <path d="M9 12v.01"></path>
+                    <path d="M9 15v.01"></path>
+                    <path d="M9 18v.01"></path>
+                  </svg>
+                </div>
+                <span class="download-role-pill role-landlord">Property Owners</span>
+              </div>
+
+              <h3 class="download-card-title">Rentora for Landlords</h3>
+              <p class="download-card-desc">
+                Manage properties, tenants, rent bills, payments, expenses and reports from one place.
+              </p>
+
+              <div class="download-card-meta">
+                <span class="apk-meta-badge">Version 1.3.2 (Build 22) • 94.9 MB • Android 8.0+</span>
+              </div>
+
+              <div class="download-card-actions">
+                <a href="./downloads/Rentora_v1.3.2.apk"
+                   id="btnDownloadLandlordApk"
+                   class="btn btn-primary btn-lg download-apk-btn"
+                   download="Rentora_v1.3.2.apk"
+                   data-apk-url="./downloads/Rentora_v1.3.2.apk"
+                   data-apk-name="Rentora_v1.3.2.apk"
+                   data-app-label="Rentora Landlord App"
+                   data-status-target="landlordDownloadStatus"
+                   onclick="return handleApkDownload(event, this)">
+                  <svg class="btn-download-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                  <span class="btn-download-label">Download Landlord App (APK)</span>
+                </a>
+                <div id="landlordDownloadStatus" class="download-status-msg" role="status" aria-live="polite"></div>
+              </div>
+            </article>
+
+            <!-- Card 2: Rentora Tenant App -->
+            <article class="download-app-card download-card-tenant">
+              <div class="download-card-top">
+                <div class="download-app-icon download-icon-tenant" aria-hidden="true">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"></path>
+                    <circle cx="12" cy="10" r="1.5"></circle>
+                  </svg>
+                </div>
+                <span class="download-role-pill role-tenant">Residents &amp; Tenants</span>
+              </div>
+
+              <h3 class="download-card-title">Rentora for Tenants</h3>
+              <p class="download-card-desc">
+                View rent bills, payment history, outstanding dues and other rental details.
+              </p>
+
+              <div class="download-card-meta">
+                <span class="apk-meta-badge">Version 1.1.7 (Build 8) • 93.3 MB • Android 8.0+</span>
+              </div>
+
+              <div class="download-card-actions">
+                <a href="./downloads/Rentora-Tenant-v1.1.7.apk"
+                   id="btnDownloadTenantApk"
+                   class="btn btn-emerald btn-lg download-apk-btn"
+                   download="Rentora-Tenant-v1.1.7.apk"
+                   data-apk-url="./downloads/Rentora-Tenant-v1.1.7.apk"
+                   data-apk-name="Rentora-Tenant-v1.1.7.apk"
+                   data-app-label="Rentora Tenant App"
+                   data-status-target="tenantDownloadStatus"
+                   onclick="return handleApkDownload(event, this)">
+                  <svg class="btn-download-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                  <span class="btn-download-label">Download Tenant App (APK)</span>
+                </a>
+                <div id="tenantDownloadStatus" class="download-status-msg" role="status" aria-live="polite"></div>
+              </div>
+            </article>
           </div>
         </div>
       </div>
