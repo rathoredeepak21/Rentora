@@ -28,6 +28,7 @@ local.properties
 
 # Binary builds
 *.apk
+!RentoraWeb/downloads/*.apk
 *.aab
 
 # OS files
