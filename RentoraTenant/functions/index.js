@@ -1,11 +1,62 @@
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
+const crypto = require('crypto');
 
 if (!admin.apps.length) {
   admin.initializeApp();
 }
 
 const db = admin.firestore();
+const PG_TEMP_CRED_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days max before auto-expiry
+
+function getTempCredEncryptionKey(ownerId, pgTenantId) {
+  const baseSecret =
+    process.env.RENTORA_TEMP_CRED_SECRET ||
+    `${process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || 'rentora-31c64'}:pg-temp-vault-v1`;
+  return crypto
+    .createHmac('sha256', baseSecret)
+    .update(`${String(ownerId)}::${String(pgTenantId)}`)
+    .digest();
+}
+
+function encryptTempPassword(plaintext, ownerId, pgTenantId) {
+  const key = getTempCredEncryptionKey(ownerId, pgTenantId);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([cipher.update(String(plaintext), 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return {
+    ciphertext: ciphertext.toString('base64'),
+    iv: iv.toString('base64'),
+    authTag: authTag.toString('base64'),
+    algorithm: 'aes-256-gcm',
+  };
+}
+
+function decryptTempPassword(payload, ownerId, pgTenantId) {
+  if (!payload || !payload.ciphertext || !payload.iv || !payload.authTag) return null;
+  const key = getTempCredEncryptionKey(ownerId, pgTenantId);
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    key,
+    Buffer.from(payload.iv, 'base64')
+  );
+  decipher.setAuthTag(Buffer.from(payload.authTag, 'base64'));
+  const plain = Buffer.concat([
+    decipher.update(Buffer.from(payload.ciphertext, 'base64')),
+    decipher.final(),
+  ]);
+  return plain.toString('utf8');
+}
+
+function generateCryptoTempPassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += chars.charAt(crypto.randomInt(0, chars.length));
+  }
+  return `Rent@${suffix}`;
+}
 
 /**
  * Format currency amount with Indian rupee formatting
@@ -697,11 +748,10 @@ exports.sendBillDueReminders = functions.https.onCall(async (data, context) => {
 
 /**
  * ============================================================================
- * 6. CALLABLE: Securely Reset Tenant Temporary Password
+ * 6. CALLABLE: Securely Reset Tenant Temporary Password (Property + PG)
  * ============================================================================
  */
 exports.resetTenantPassword = functions.https.onCall(async (data, context) => {
-  // 1. Verify caller authentication
   if (!context.auth || !context.auth.uid) {
     throw new functions.https.HttpsError(
       'unauthenticated',
@@ -716,17 +766,21 @@ exports.resetTenantPassword = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'Tenant ID is required.');
   }
 
-  // 2. Fetch tenant record from Firestore
-  const tenantRef = db.collection('tenants').doc(tenantId);
-  const tenantSnap = await tenantRef.get();
+  let tenantRef = db.collection('tenants').doc(tenantId);
+  let tenantSnap = await tenantRef.get();
+  let isPgTenant = false;
+
+  if (!tenantSnap.exists) {
+    tenantRef = db.collection('pg_tenants').doc(tenantId);
+    tenantSnap = await tenantRef.get();
+    isPgTenant = tenantSnap.exists;
+  }
 
   if (!tenantSnap.exists) {
     throw new functions.https.HttpsError('not-found', 'Tenant record does not exist.');
   }
 
   const tenantData = tenantSnap.data();
-
-  // 3. Verify landlord ownership
   if (tenantData.ownerId !== landlordUid) {
     throw new functions.https.HttpsError(
       'permission-denied',
@@ -742,10 +796,8 @@ exports.resetTenantPassword = functions.https.onCall(async (data, context) => {
     );
   }
 
-  // 4. Verify user profile document
   const userRef = db.collection('users').doc(tenantAuthUid);
   const userSnap = await userRef.get();
-
   if (!userSnap.exists || userSnap.data().ownerId !== landlordUid) {
     throw new functions.https.HttpsError(
       'permission-denied',
@@ -753,29 +805,55 @@ exports.resetTenantPassword = functions.https.onCall(async (data, context) => {
     );
   }
 
-  // 5. Generate secure random temporary password (min 8 chars, mix of upper, lower, numbers)
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  let tempPassword = 'Rent';
-  for (let i = 0; i < 5; i++) {
-    tempPassword += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
+  const tempPassword = generateCryptoTempPassword();
+  await admin.auth().updateUser(tenantAuthUid, { password: tempPassword });
+  await admin.auth().revokeRefreshTokens(tenantAuthUid);
 
-  // 6. Update password in Firebase Auth using Admin SDK
-  await admin.auth().updateUser(tenantAuthUid, {
-    password: tempPassword,
-  });
-
-  // 7. Update Firestore state
   const now = new Date().toISOString();
-  await tenantRef.update({
-    isFirstLogin: true,
-    updatedAt: now,
-  });
-
-  await userRef.update({
-    isFirstLogin: true,
-    updatedAt: now,
-  });
+  if (isPgTenant) {
+    const encrypted = encryptTempPassword(tempPassword, landlordUid, tenantId);
+    const expiresAt = new Date(Date.now() + PG_TEMP_CRED_TTL_MS).toISOString();
+    const batch = db.batch();
+    batch.set(db.collection('pg_temp_credentials').doc(tenantId), {
+      ...encrypted,
+      ownerId: landlordUid,
+      pgTenantId: tenantId,
+      tenantAuthUid,
+      expiresAt,
+      createdAt: now,
+    });
+    batch.update(tenantRef, {
+      isFirstLogin: true,
+      hasTempCredentialVault: true,
+      passwordResetRequested: false,
+      passwordResetAt: now,
+      loginStatus: 'active',
+      accountStatus: 'active',
+      updatedAt: now,
+    });
+    batch.update(userRef, {
+      isFirstLogin: true,
+      hasTempCredentialVault: true,
+      passwordResetRequested: false,
+      passwordResetAt: now,
+      loginStatus: 'active',
+      loginPassword: admin.firestore.FieldValue.delete(),
+      authSecret: admin.firestore.FieldValue.delete(),
+      updatedAt: now,
+    });
+    await batch.commit();
+  } else {
+    await tenantRef.update({
+      isFirstLogin: true,
+      passwordResetRequested: false,
+      updatedAt: now,
+    });
+    await userRef.update({
+      isFirstLogin: true,
+      passwordResetRequested: false,
+      updatedAt: now,
+    });
+  }
 
   return {
     success: true,
@@ -783,3 +861,257 @@ exports.resetTenantPassword = functions.https.onCall(async (data, context) => {
     temporaryPassword: tempPassword,
   };
 });
+
+/**
+ * ============================================================================
+ * 7. PG ENCRYPTED TEMPORARY CREDENTIAL LIFECYCLE (BEFORE & AFTER FIRST LOGIN)
+ * ============================================================================
+ */
+exports.storePgTempCredential = functions.https.onCall(async (data, context) => {
+  if (!context.auth || !context.auth.uid) {
+    throw new functions.https.HttpsError('unauthenticated', 'Owner authentication required.');
+  }
+  const ownerId = context.auth.uid;
+  const { pgTenantId, temporaryPassword } = data || {};
+  if (!pgTenantId || !temporaryPassword || String(temporaryPassword).length < 6) {
+    throw new functions.https.HttpsError('invalid-argument', 'Valid PG Tenant ID and temporary password are required.');
+  }
+
+  const tenantRef = db.collection('pg_tenants').doc(String(pgTenantId));
+  const tenantSnap = await tenantRef.get();
+  if (!tenantSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'PG Tenant record not found.');
+  }
+  const tenant = tenantSnap.data();
+  if (tenant.ownerId !== ownerId) {
+    throw new functions.https.HttpsError('permission-denied', 'Unauthorized owner access.');
+  }
+  if (tenant.isFirstLogin === false) {
+    throw new functions.https.HttpsError('failed-precondition', 'Tenant has already completed first-login password setup.');
+  }
+
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + PG_TEMP_CRED_TTL_MS).toISOString();
+  const encrypted = encryptTempPassword(String(temporaryPassword), ownerId, pgTenantId);
+
+  const batch = db.batch();
+  batch.set(db.collection('pg_temp_credentials').doc(String(pgTenantId)), {
+    ...encrypted,
+    ownerId,
+    pgTenantId: String(pgTenantId),
+    tenantAuthUid: tenant.tenantAuthUid || null,
+    expiresAt,
+    createdAt: now,
+  });
+  batch.update(tenantRef, {
+    hasTempCredentialVault: true,
+    updatedAt: now,
+  });
+  await batch.commit();
+
+  return { success: true, expiresAt };
+});
+
+exports.getPgTempCredential = functions.https.onCall(async (data, context) => {
+  if (!context.auth || !context.auth.uid) {
+    throw new functions.https.HttpsError('unauthenticated', 'Owner authentication required.');
+  }
+  const ownerId = context.auth.uid;
+  const { pgTenantId } = data || {};
+  if (!pgTenantId) {
+    throw new functions.https.HttpsError('invalid-argument', 'PG Tenant ID is required.');
+  }
+
+  const tenantRef = db.collection('pg_tenants').doc(String(pgTenantId));
+  const tenantSnap = await tenantRef.get();
+  if (!tenantSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'PG Tenant record not found.');
+  }
+  const tenant = tenantSnap.data();
+  if (tenant.ownerId !== ownerId) {
+    throw new functions.https.HttpsError('permission-denied', 'Unauthorized owner access.');
+  }
+
+  const credRef = db.collection('pg_temp_credentials').doc(String(pgTenantId));
+  let isStillFirstLogin = tenant.isFirstLogin !== false;
+  if (tenant.tenantAuthUid) {
+    const userSnap = await db.collection('users').doc(tenant.tenantAuthUid).get();
+    if (userSnap.exists && userSnap.data().isFirstLogin === false) {
+      isStillFirstLogin = false;
+    }
+  }
+
+  // Once first login completed, permanently clear encrypted temporary credential and mask forever
+  if (!isStillFirstLogin) {
+    const now = new Date().toISOString();
+    await credRef.delete().catch(() => {});
+    if (tenant.isFirstLogin !== false || tenant.hasTempCredentialVault) {
+      await tenantRef.update({
+        isFirstLogin: false,
+        hasTempCredentialVault: false,
+        updatedAt: now,
+      }).catch(() => {});
+    }
+    return { available: false, reason: 'already_activated' };
+  }
+
+  const credSnap = await credRef.get();
+  if (!credSnap.exists) {
+    return { available: false, reason: 'not_available' };
+  }
+  const credData = credSnap.data();
+  if (credData.ownerId !== ownerId) {
+    throw new functions.https.HttpsError('permission-denied', 'Unauthorized owner access.');
+  }
+  if (credData.expiresAt && Date.parse(credData.expiresAt) < Date.now()) {
+    await credRef.delete().catch(() => {});
+    await tenantRef.update({ hasTempCredentialVault: false, updatedAt: new Date().toISOString() }).catch(() => {});
+    return { available: false, reason: 'expired' };
+  }
+
+  const temporaryPassword = decryptTempPassword(credData, ownerId, String(pgTenantId));
+  if (!temporaryPassword) {
+    return { available: false, reason: 'unavailable' };
+  }
+  return {
+    available: true,
+    temporaryPassword,
+    expiresAt: credData.expiresAt || null,
+  };
+});
+
+exports.resetPgTenantPassword = functions.https.onCall(async (data, context) => {
+  if (!context.auth || !context.auth.uid) {
+    throw new functions.https.HttpsError('unauthenticated', 'Owner authentication required.');
+  }
+  const ownerId = context.auth.uid;
+  const { pgTenantId } = data || {};
+  if (!pgTenantId) {
+    throw new functions.https.HttpsError('invalid-argument', 'PG Tenant ID is required.');
+  }
+
+  const tenantRef = db.collection('pg_tenants').doc(String(pgTenantId));
+  const tenantSnap = await tenantRef.get();
+  if (!tenantSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'PG Tenant record not found.');
+  }
+  const tenant = tenantSnap.data();
+  if (tenant.ownerId !== ownerId) {
+    throw new functions.https.HttpsError('permission-denied', 'Unauthorized owner access.');
+  }
+  if (!tenant.tenantAuthUid) {
+    throw new functions.https.HttpsError('failed-precondition', 'Tenant does not have a linked Tenant App account.');
+  }
+
+  const userRef = db.collection('users').doc(tenant.tenantAuthUid);
+  const userSnap = await userRef.get();
+  if (!userSnap.exists || userSnap.data().ownerId !== ownerId) {
+    throw new functions.https.HttpsError('permission-denied', 'Tenant user ownership verification failed.');
+  }
+
+  const newTempPassword = generateCryptoTempPassword();
+  await admin.auth().updateUser(tenant.tenantAuthUid, { password: newTempPassword });
+  await admin.auth().revokeRefreshTokens(tenant.tenantAuthUid);
+
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + PG_TEMP_CRED_TTL_MS).toISOString();
+  const encrypted = encryptTempPassword(newTempPassword, ownerId, String(pgTenantId));
+
+  const batch = db.batch();
+  batch.set(db.collection('pg_temp_credentials').doc(String(pgTenantId)), {
+    ...encrypted,
+    ownerId,
+    pgTenantId: String(pgTenantId),
+    tenantAuthUid: tenant.tenantAuthUid,
+    expiresAt,
+    createdAt: now,
+  });
+  batch.update(tenantRef, {
+    isFirstLogin: true,
+    hasTempCredentialVault: true,
+    passwordResetRequested: false,
+    passwordResetAt: now,
+    loginStatus: 'active',
+    accountStatus: 'active',
+    updatedAt: now,
+  });
+  batch.update(userRef, {
+    isFirstLogin: true,
+    hasTempCredentialVault: true,
+    passwordResetRequested: false,
+    passwordResetAt: now,
+    loginStatus: 'active',
+    loginPassword: admin.firestore.FieldValue.delete(),
+    authSecret: admin.firestore.FieldValue.delete(),
+    updatedAt: now,
+  });
+  await batch.commit();
+
+  return {
+    success: true,
+    isFirstLogin: true,
+    passwordResetAt: now,
+    tenantName: tenant.name || userSnap.data().name || 'Tenant',
+    loginId: tenant.authLoginId || tenant.mobile || tenant.mobileNumber || '',
+    temporaryPassword: newTempPassword,
+    expiresAt,
+  };
+});
+
+/**
+ * Automatically clears encrypted temporary credential & syncs pg_tenants
+ * immediately when the tenant completes first-login password setup in Tenant App.
+ */
+exports.onUserFirstLoginSync = functions.firestore
+  .document('users/{userId}')
+  .onUpdate(async (change, context) => {
+    const before = change.before.data() || {};
+    const after = change.after.data() || {};
+    const userId = context.params.userId;
+
+    const completedFirstLogin = before.isFirstLogin !== false && after.isFirstLogin === false;
+    if (!completedFirstLogin && after.passwordResetRequested === before.passwordResetRequested) {
+      return null;
+    }
+
+    const now = new Date().toISOString();
+    const pgQuery = await db
+      .collection('pg_tenants')
+      .where('tenantAuthUid', '==', userId)
+      .get();
+
+    const batch = db.batch();
+    let hasWrites = false;
+
+    pgQuery.docs.forEach((docSnap) => {
+      const pgData = docSnap.data() || {};
+      const patch = { updatedAt: now };
+      if (completedFirstLogin) {
+        patch.isFirstLogin = false;
+        patch.hasTempCredentialVault = false;
+        patch.firstLoginCompletedAt = now;
+        batch.delete(db.collection('pg_temp_credentials').doc(docSnap.id));
+        hasWrites = true;
+      }
+      if (after.passwordResetRequested !== undefined) {
+        patch.passwordResetRequested = Boolean(after.passwordResetRequested);
+        hasWrites = true;
+      }
+      batch.update(docSnap.ref, patch);
+      hasWrites = true;
+    });
+
+    if (completedFirstLogin && after.businessModule === 'pg' && (after.loginPassword || after.authSecret)) {
+      batch.update(change.after.ref, {
+        loginPassword: admin.firestore.FieldValue.delete(),
+        authSecret: admin.firestore.FieldValue.delete(),
+        hasTempCredentialVault: false,
+      });
+      hasWrites = true;
+    }
+
+    if (hasWrites) {
+      await batch.commit();
+    }
+    return null;
+  });

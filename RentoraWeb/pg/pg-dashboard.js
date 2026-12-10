@@ -919,6 +919,7 @@
 
     const allRooms = svc().computePgRoomOverview(activePg.id);
     const stats = svc().computePgDashboardStats(activePg.id);
+    const dupGroups = typeof svc().detectDuplicatePgRooms === 'function' ? svc().detectDuplicatePgRooms(activePg.id) : [];
 
     // Check if detailed view is open for a valid room in the active PG
     if (_pgRoomUiState.selectedRoomId) {
@@ -1046,9 +1047,121 @@
         </div>
       </div>
 
+      ${dupGroups.length > 0 ? `
+        <div id="pgDuplicateRoomsBanner" class="pg-card" style="background:#FFFBEB;border:1.5px solid #F59E0B;margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:800;color:#92400E;font-size:0.95rem;">
+              Duplicate Room Entry Detected (${dupGroups.length} group${dupGroups.length > 1 ? 's' : ''} on same PG &amp; floor)
+            </div>
+            <div style="font-size:0.82rem;color:#78350F;margin-top:3px;">
+              ${dupGroups.map(g => `Room ${esc(g.roomNumber)} (${esc(g.floor)}) has ${g.allEntries.length} entries (${g.allEntries.map(e => `₹${Number(e.room.defaultBedRent || 0).toLocaleString('en-IN')}/bed`).join(' vs ')})`).join(' • ')}.
+              Occupied beds, tenants, and billing records are preserved during safe merge.
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="pgBtnReviewDuplicateRooms" class="pg-btn pg-btn-primary" style="background:#D97706;border-color:#B45309;" onclick="openPgMergeDuplicatesModal('${esc(dupGroups[0].groupKey)}')">Review &amp; Merge Duplicates</button>
+          </div>
+        </div>
+      ` : ''}
+
       <div class="pg-rooms-grid">${roomsGridHtml}</div>
     `;
   }
+
+  function openPgDynamicModal(modalId, title, bodyHtml, footerHtml) {
+    closePgDynamicModal(modalId);
+    const overlay = document.createElement('div');
+    overlay.id = modalId;
+    overlay.className = 'modal-overlay active';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true" style="background:#FFFFFF;border-radius:16px;max-width:560px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px rgba(15,23,42,0.28);padding:22px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;border-bottom:1px solid #E2E8F0;padding-bottom:10px;">
+          <h3 style="margin:0;font-size:1.08rem;font-weight:800;color:#0F172A;">${title}</h3>
+          <button type="button" aria-label="Close modal" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:#64748B;" onclick="closePgDynamicModal('${esc(modalId)}')">×</button>
+        </div>
+        <div>${bodyHtml}</div>
+        ${footerHtml ? `<div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:18px;padding-top:12px;border-top:1px solid #E2E8F0;">${footerHtml}</div>` : ''}
+      </div>
+    `;
+    overlay.addEventListener('click', (ev) => {
+      if (ev.target === overlay) closePgDynamicModal(modalId);
+    });
+    document.body.appendChild(overlay);
+  }
+
+  function closePgDynamicModal(modalId) {
+    const existing = document.getElementById(modalId);
+    if (existing) existing.remove();
+  }
+  window.closePgDynamicModal = closePgDynamicModal;
+
+  window.openPgMergeDuplicatesModal = function (groupKey) {
+    const activePg = svc().state.activePgProperty;
+    if (!activePg || typeof svc().detectDuplicatePgRooms !== 'function') return;
+    const groups = svc().detectDuplicatePgRooms(activePg.id);
+    const grp = groups.find(g => g.groupKey === groupKey) || groups[0];
+    if (!grp) {
+      toast('No duplicate rooms found.', 'info');
+      return;
+    }
+
+    const entriesHtml = grp.allEntries.map((entry, idx) => {
+      const r = entry.room;
+      const isCanon = r.id === grp.canonical.room.id;
+      return `
+        <label style="display:flex;align-items:flex-start;gap:10px;padding:12px;border-radius:10px;border:1.5px solid ${isCanon ? '#4F46E5' : '#E2E8F0'};background:${isCanon ? '#EEF2FF' : '#F8FAFC'};cursor:pointer;margin-bottom:10px;">
+          <input type="radio" name="pgCanonicalRoomId" value="${esc(r.id)}" ${isCanon ? 'checked' : ''} style="margin-top:3px;">
+          <div style="flex:1;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="color:#0F172A;">Room ${esc(r.roomNumber)} (${esc(r.floor || '1st Floor')}) — ₹${Number(r.defaultBedRent || 0).toLocaleString('en-IN')}/bed</strong>
+              <span class="pg-status-badge ${isCanon ? 'pg-badge-indigo' : 'pg-status-partial'}">${isCanon ? 'Recommended Canonical' : `Entry #${idx + 1}`}</span>
+            </div>
+            <div style="font-size:0.78rem;color:#475569;margin-top:4px;">
+              Beds: <strong>${entry.beds.length}</strong> (${entry.occupiedCount} occupied, ${entry.vacantCount} vacant) •
+              Tenants: <strong>${entry.activeTenantsCount}</strong> •
+              Bills: <strong>${entry.billsCount}</strong> •
+              Payments: <strong>${entry.paymentsCount}</strong>
+            </div>
+            <div style="font-size:0.72rem;color:#64748B;font-family:monospace;margin-top:2px;">ID: ${esc(r.id)}</div>
+          </div>
+        </label>
+      `;
+    }).join('');
+
+    openPgDynamicModal(
+      'modalPgMergeDuplicates',
+      `Resolve Duplicate Room ${esc(grp.roomNumber)} (${esc(grp.floor)})`,
+      `
+        <div class="pg-alert-banner pg-alert-info" style="margin-bottom:12px;font-size:0.82rem;">
+          Select the canonical room record to keep. Any occupied beds, tenant allocations, bills, payments, and transfers linked to the duplicate entry will be safely migrated before removing only the redundant empty room shell.
+        </div>
+        <div id="pgMergeEntriesList">${entriesHtml}</div>
+      `,
+      `
+        <button type="button" class="pg-btn pg-btn-secondary" onclick="closePgDynamicModal('modalPgMergeDuplicates')">Cancel</button>
+        <button type="button" id="pgBtnConfirmMergeRoom" class="pg-btn pg-btn-primary" onclick="confirmMergePgDuplicateRoom('${esc(grp.groupKey)}')">Confirm Safe Merge</button>
+      `
+    );
+  };
+
+  window.confirmMergePgDuplicateRoom = async function (groupKey) {
+    const activePg = svc().state.activePgProperty;
+    if (!activePg) return;
+    const selected = document.querySelector('input[name="pgCanonicalRoomId"]:checked');
+    const canonicalRoomId = selected ? selected.value : undefined;
+    const btn = document.getElementById('pgBtnConfirmMergeRoom');
+    if (btn) { btn.disabled = true; btn.textContent = 'Merging Safely...'; }
+    try {
+      const res = await svc().mergeDuplicatePgRooms(activePg.id, { groupKey, canonicalRoomId });
+      closePgDynamicModal('modalPgMergeDuplicates');
+      toast(`Merged duplicate room cleanly (Removed ${res.removedRoomIds.length} duplicate entry, migrated ${res.migratedBedIds.length} referenced bed(s)).`, 'success');
+    } catch (err) {
+      toast(err.message || 'Failed to merge duplicate rooms', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm Safe Merge'; }
+    }
+  };
 
   function renderPgDetailedRoomView(container, activePg, room) {
     const isInactive = room.status === 'inactive';
@@ -1494,7 +1607,8 @@
     regTouched: {},
     regStep2SubmitAttempted: false,
     _occOpen: false,
-    _occHighlightIdx: -1
+    _occHighlightIdx: -1,
+    revealedTempPassByTenantId: {}
   };
 
   function todayIsoDate() {
@@ -1522,6 +1636,12 @@
   function accountBadgeHtml(tenant) {
     const st = String(tenant.loginStatus || 'not_created').toLowerCase();
     const accSt = String(tenant.accountStatus || '').toLowerCase();
+    const linkedUser = (svc().state.linkedUsers || []).find(
+      u => tenant.tenantAuthUid && (u.uid === tenant.tenantAuthUid || u.id === tenant.tenantAuthUid)
+    );
+    const liveIsFirstLogin = (linkedUser && typeof linkedUser.isFirstLogin === 'boolean')
+      ? linkedUser.isFirstLogin
+      : Boolean(tenant.isFirstLogin);
     if (st === 'disabled') {
       return `<span class="pg-status-badge pg-status-unpaid">Disabled</span>`;
     }
@@ -1529,7 +1649,7 @@
       return `<span class="pg-status-badge pg-badge-indigo">Reused / Linked</span>`;
     }
     if (st === 'active') {
-      return `<span class="pg-status-badge pg-status-paid">Active${tenant.isFirstLogin ? ' (1st Login)' : ''}</span>`;
+      return `<span class="pg-status-badge pg-status-paid">Active${liveIsFirstLogin ? ' (1st Login)' : ''}</span>`;
     }
     return `<span class="pg-status-badge pg-status-pending">Not Created</span>`;
   }
@@ -3123,6 +3243,7 @@
   window.openPgTenantProfile = function (tenantId) {
     _pgTenantUiState.mode = 'profile';
     _pgTenantUiState.selectedTenantId = tenantId;
+    _pgTenantUiState.revealedTempPassByTenantId = {};
     if (svc().state.activeRoute !== 'tenants') {
       window.navigatePgRoute('tenants');
       return;
@@ -3133,24 +3254,33 @@
   window.backToPgTenantList = function () {
     _pgTenantUiState.mode = 'list';
     _pgTenantUiState.selectedTenantId = null;
+    _pgTenantUiState.revealedTempPassByTenantId = {};
     renderPgTenantsPanel();
   };
 
   function renderPgTenantProfileView(container) {
     const pgState = svc().state;
-    const tenant = (pgState.pgTenants || []).find(t => t.id === _pgTenantUiState.selectedTenantId);
+    let tenant = null;
+    try {
+      tenant = typeof svc().getHydratedPgTenantProfile === 'function'
+        ? svc().getHydratedPgTenantProfile(_pgTenantUiState.selectedTenantId)
+        : (pgState.pgTenants || []).find(t => t.id === _pgTenantUiState.selectedTenantId);
+    } catch (authErr) {
+      container.innerHTML = `<div class="pg-card"><div class="pg-alert-banner pg-alert-error">${esc(authErr.message || 'Unauthorized tenant access.')}</div></div>`;
+      return;
+    }
+
     if (!tenant) {
       _pgTenantUiState.mode = 'list';
       renderPgTenantsListView(container);
       return;
     }
 
-    const pg = (pgState.pgProperties || []).find(p => p.id === tenant.pgId);
-    const room = (pgState.pgRooms || []).find(r => r.id === tenant.roomId);
-    const bed = (pgState.pgBeds || []).find(b => b.id === tenant.bedId);
-    const payments = typeof svc().getPgTenantPayments === 'function'
-      ? svc().getPgTenantPayments(tenant.id)
-      : [];
+    const pg = tenant.pg || (pgState.pgProperties || []).find(p => p.id === tenant.pgId);
+    const room = tenant.room || (pgState.pgRooms || []).find(r => r.id === tenant.roomId);
+    const bed = tenant.bed || (pgState.pgBeds || []).find(b => b.id === tenant.bedId);
+    const payments = Array.isArray(tenant.payments) ? tenant.payments : (typeof svc().getPgTenantPayments === 'function' ? svc().getPgTenantPayments(tenant.id) : []);
+    const bills = Array.isArray(tenant.bills) ? tenant.bills : (typeof svc().getPgTenantBills === 'function' ? svc().getPgTenantBills(tenant.id) : []);
 
     const advDue = Number(tenant.advanceDueAmount || 0);
     const advPaid = Number(tenant.advancePaidAmount || 0);
@@ -3158,15 +3288,100 @@
     const depDue = Number(tenant.securityDepositAmount || 0);
     const depPaid = Number(tenant.securityDepositPaidAmount || 0);
     const depRem = Math.max(0, depDue - depPaid);
+    const outstandingDues = Number(tenant.outstandingDues || bills.reduce((s, b) => s + Math.max(0, Number(b.currentBillRemaining || 0)), 0));
     const isDisabled = String(tenant.loginStatus || 'not_created').toLowerCase() === 'disabled';
     const hasAccount = Boolean(tenant.tenantAuthUid) || tenant.loginStatus === 'active' || tenant.loginStatus === 'disabled';
+    const isFirstLoginPending = hasAccount && Boolean(tenant.isFirstLogin);
+    const revealState = (_pgTenantUiState.revealedTempPassByTenantId || {})[tenant.id] || null;
+    if (!isFirstLoginPending && revealState) {
+      delete _pgTenantUiState.revealedTempPassByTenantId[tenant.id];
+    }
+
+    const accountStatusPill = !hasAccount
+      ? `<span class="pg-status-badge pg-status-pending">Not Created</span>`
+      : isDisabled
+        ? `<span class="pg-status-badge pg-status-unpaid">Disabled</span>`
+        : isFirstLoginPending
+          ? `<span class="pg-status-badge pg-status-partial">First Login Pending</span>`
+          : `<span class="pg-status-badge pg-status-paid">Active</span>`;
+
+    const paymentCategoryBadge = (cat) => {
+      switch (cat) {
+        case 'security_deposit':
+          return `<span class="pg-status-badge pg-badge-purple">Security Deposit</span>`;
+        case 'monthly_rent':
+          return `<span class="pg-status-badge pg-badge-indigo">Monthly Rent</span>`;
+        case 'transfer_additional_advance':
+          return `<span class="pg-status-badge pg-status-paid">Transfer Advance</span>`;
+        case 'transfer_advance_refund':
+          return `<span class="pg-status-badge pg-status-partial">Advance Refund</span>`;
+        case 'transfer_adjustment':
+          return `<span class="pg-status-badge pg-status-partial">Transfer Adj.</span>`;
+        default:
+          return `<span class="pg-status-badge pg-status-paid">Advance Rent</span>`;
+      }
+    };
+
+    const tempCredText = (revealState && revealState.password)
+      ? `Rentora Tenant App Login\nTenant: ${tenant.name}\nMobile Login ID: ${tenant.authLoginId || tenant.mobileNumber}\nAuth Email: ${tenant.authEmail || `${tenant.mobileNumber}@tenant.rentora.app`}\nTemporary Password: ${revealState.password}\nNote: Change temporary password on first login.`
+      : '';
+
+    let passwordSectionHtml = '';
+    if (!hasAccount) {
+      passwordSectionHtml = `
+        <div style="margin-top:12px;padding:12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:0.82rem;color:#64748B;">
+          No Rentora Tenant App login account has been created for this tenant.
+        </div>
+      `;
+    } else if (isFirstLoginPending) {
+      passwordSectionHtml = `
+        <div id="pgTempPassLifecycleBox" style="margin-top:12px;padding:14px;border-radius:12px;background:#FFFBEB;border:1px solid #FDE68A;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:0.78rem;font-weight:700;color:#92400E;text-transform:uppercase;letter-spacing:0.03em;">Temporary Password (First Login Pending)</div>
+              <div style="font-size:0.8rem;color:#78350F;margin-top:2px;">
+                Encrypted credential accessible only to the authorized owner until the tenant sets their personal password on first login.
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${revealState && revealState.password ? `
+                <button type="button" id="pgBtnHideTempPass" class="pg-btn pg-btn-secondary" style="padding:6px 12px;font-size:0.8rem;" onclick="handleHidePgTempPassword('${esc(tenant.id)}')">Hide Password</button>
+                <button type="button" id="pgBtnCopyTempCred" class="pg-btn pg-btn-primary" style="padding:6px 12px;font-size:0.8rem;" data-cred="${esc(tempCredText)}" onclick="copyPgTenantCredentials(this.dataset.cred)">Copy Credentials</button>
+              ` : `
+                <button type="button" id="pgBtnRevealTempPass" class="pg-btn pg-btn-primary" style="padding:6px 12px;font-size:0.8rem;" onclick="handleRevealPgTempPassword('${esc(tenant.id)}')">Reveal Temporary Password</button>
+              `}
+            </div>
+          </div>
+          <div style="margin-top:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <span id="pgTempPasswordValue" style="font-family:monospace;font-size:1.05rem;font-weight:800;padding:6px 12px;border-radius:8px;background:#FFFFFF;border:1px solid #FCD34D;color:${revealState && revealState.password ? '#4F46E5' : '#64748B'};letter-spacing:${revealState && revealState.password ? '0.04em' : '0.16em'};">
+              ${revealState && revealState.password ? esc(revealState.password) : '••••••••••••'}
+            </span>
+            ${revealState && revealState.error ? `<span style="font-size:0.78rem;color:#B91C1C;font-weight:600;">${esc(revealState.error)}</span>` : ''}
+          </div>
+        </div>
+      `;
+    } else {
+      passwordSectionHtml = `
+        <div id="pgTempPassLifecycleBox" style="margin-top:12px;padding:14px;border-radius:12px;background:#F0FDF4;border:1px solid #BBF7D0;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:0.78rem;font-weight:700;color:#166534;text-transform:uppercase;letter-spacing:0.03em;">Password Permanently Masked (Active Account)</div>
+              <div style="font-size:0.8rem;color:#15803D;margin-top:2px;">
+                Tenant has completed first-login setup. Their personal password is never stored or retrievable. Use Reset Password if the tenant forgot their password.
+              </div>
+            </div>
+            <span id="pgTempPasswordMaskedValue" style="font-family:monospace;font-size:1.05rem;font-weight:800;padding:6px 12px;border-radius:8px;background:#FFFFFF;border:1px solid #86EFAC;color:#475569;letter-spacing:0.16em;">••••••••••••</span>
+          </div>
+        </div>
+      `;
+    }
 
     container.innerHTML = `
       <div class="pg-panel-header">
         <div>
           <button type="button" class="pg-btn pg-btn-secondary" style="margin-bottom:8px;" onclick="backToPgTenantList()">← Back to Tenant Directory</button>
           <div class="pg-panel-title">${esc(tenant.name)}</div>
-          <div class="pg-panel-sub">${esc(pg ? pg.name : 'PG')} • Room ${esc(tenant.roomNumber || (room ? room.roomNumber : '—'))} • ${esc(tenant.bedNumber || (bed ? bed.bedNumber : '—'))}</div>
+          <div class="pg-panel-sub">${esc(tenant.pgName || (pg ? pg.name : 'PG'))} • Room ${esc(tenant.roomNumber || (room ? room.roomNumber : '—'))} (${esc(tenant.floor || (room ? room.floor : '1st Floor'))}) • ${esc(tenant.bedNumber || (bed ? bed.bedNumber : '—'))}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           ${(!tenant.status || tenant.status === 'active') ? `<button type="button" class="pg-btn pg-btn-secondary" onclick="openPgBedTransferForTenant('${esc(tenant.id)}')">⇄ Transfer Bed</button>` : ''}
@@ -3183,7 +3398,7 @@
           <div class="pg-profile-kv-grid">
             <div class="pg-profile-kv"><span>Full Name</span><strong>${esc(tenant.name)}</strong></div>
             <div class="pg-profile-kv"><span>Gender</span><strong>${esc(tenant.gender || '—')}</strong></div>
-            <div class="pg-profile-kv"><span>Mobile Number</span><strong>${esc(tenant.mobile || '—')}</strong></div>
+            <div class="pg-profile-kv"><span>Mobile Number</span><strong>${esc(tenant.mobileNumber || tenant.mobile || '—')}</strong></div>
             <div class="pg-profile-kv"><span>Gmail / Email</span><strong>${tenant.email ? esc(tenant.email) : 'Not Provided'}</strong></div>
             <div class="pg-profile-kv"><span>Occupation</span><strong>${tenant.occupation ? esc(tenant.occupation) : '—'}</strong></div>
             <div class="pg-profile-kv"><span>Total Family Members</span><strong>${esc(tenant.totalMembers || 1)}</strong></div>
@@ -3194,16 +3409,18 @@
         </div>
 
         <div class="pg-profile-section">
-          <div class="pg-card-title" style="margin-bottom:12px;">C. ID Proof &amp; D. PG Allocation &amp; E. Monthly Rent</div>
+          <div class="pg-card-title" style="margin-bottom:12px;">C. ID Proof &amp; D. PG Allocation &amp; E. Rent &amp; Utilities</div>
           <div class="pg-profile-kv-grid">
             <div class="pg-profile-kv"><span>ID Proof Type</span><strong>${esc(tenant.idProofType || 'None')}</strong></div>
             <div class="pg-profile-kv"><span>ID Proof Number</span><strong>${tenant.documentNumber ? esc(tenant.documentNumber) : '—'}</strong></div>
-            <div class="pg-profile-kv"><span>PG Property</span><strong>${esc(pg ? pg.name : '—')}</strong></div>
+            <div class="pg-profile-kv"><span>PG Property</span><strong>${esc(tenant.pgName || (pg ? pg.name : '—'))}</strong></div>
             <div class="pg-profile-kv"><span>Room &amp; Floor</span><strong>Room ${esc(tenant.roomNumber || '—')} (${esc(tenant.floor || (room ? room.floor : '—'))})</strong></div>
             <div class="pg-profile-kv"><span>Sharing Type</span><strong>${esc(tenant.sharingType || (room ? room.sharingName || room.sharingType : '—'))}</strong></div>
             <div class="pg-profile-kv"><span>Food Preference</span><strong>${esc(tenant.foodPreference || 'Not Specified')}</strong></div>
             <div class="pg-profile-kv"><span>Allocated Bed</span><strong>${esc(tenant.bedNumber || (bed ? bed.bedNumber : '—'))} (Occupied)</strong></div>
             <div class="pg-profile-kv"><span>Applicable Monthly Rent</span><strong style="color:#4F46E5;font-size:1.05rem;">${formatInr(tenant.applicableMonthlyRent ?? tenant.monthlyRent)}/mo</strong></div>
+            <div class="pg-profile-kv"><span>Electricity Plan</span><strong>${esc(tenant.electricityPlan || 'Included in Monthly Rent')}</strong></div>
+            <div class="pg-profile-kv"><span>Outstanding Dues</span><strong style="color:${outstandingDues > 0 ? '#DC2626' : '#16A34A'};font-size:1.02rem;">${formatInr(outstandingDues)}</strong></div>
             ${tenant.pendingScheduledRentChange && !tenant.pendingScheduledRentChange.activated ? `<div class="pg-profile-kv"><span>Scheduled Transfer Rent (Option B)</span><strong style="color:#D97706;">${formatInr(tenant.pendingScheduledRentChange.nextMonthlyRent)}/mo from ${esc(formatBillMonthLabel(tenant.pendingScheduledRentChange.effectiveMonth))}</strong></div>` : ''}
             <div class="pg-profile-kv"><span>Rent Config Ref</span><strong>${esc(tenant.rentConfigReference || 'Historical Rate')}</strong></div>
             <div class="pg-profile-kv"><span>Allocation Date &amp; Status</span><strong>${esc(tenant.allocationDate || tenant.moveInDate || '—')} • ${esc(tenant.status || 'active')}</strong></div>
@@ -3240,9 +3457,13 @@
       <div class="pg-profile-section" style="margin-top:16px;">
         <div class="pg-payment-box-header" style="margin-bottom:12px;">
           <div class="pg-card-title">I. Rentora Tenant App Account Status</div>
-          <div style="display:flex;align-items:center;gap:10px;">
-            ${accountBadgeHtml(tenant)}
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            ${accountStatusPill}
             ${hasAccount ? `
+              <button type="button" id="pgBtnResetTenantPassword" class="pg-btn pg-btn-secondary" style="padding:6px 12px;font-size:0.8rem;"
+                onclick="openPgResetPasswordConfirmModal('${esc(tenant.id)}')">
+                Reset Password
+              </button>
               <button type="button" class="pg-btn ${isDisabled ? 'pg-btn-primary' : 'pg-btn-danger'}" style="padding:6px 12px;font-size:0.8rem;"
                 onclick="handlePgToggleTenantLoginStatus('${esc(tenant.id)}', '${isDisabled ? 'active' : 'disabled'}')">
                 ${isDisabled ? 'Enable App Login' : 'Disable App Login'}
@@ -3251,11 +3472,55 @@
           </div>
         </div>
         <div class="pg-profile-kv-grid">
-          <div class="pg-profile-kv"><span>Tenant Login ID</span><strong>${esc(tenant.mobile || '—')}</strong></div>
-          <div class="pg-profile-kv"><span>Auth Email Identifier</span><strong>${esc(tenant.authEmail || `${tenant.mobile}@tenant.rentora.app`)}</strong></div>
-          <div class="pg-profile-kv"><span>First-Login Password Reset</span><strong>${tenant.isFirstLogin ? 'Pending (Tenant sets password on 1st login)' : (hasAccount ? 'Completed' : 'Not Created')}</strong></div>
+          <div class="pg-profile-kv"><span>Tenant Login ID</span><strong>${esc(tenant.authLoginId || tenant.mobileNumber || tenant.mobile || '—')}</strong></div>
+          <div class="pg-profile-kv"><span>Auth Email Identifier</span><strong>${esc(tenant.authEmail || `${tenant.mobileNumber || tenant.mobile}@tenant.rentora.app`)}</strong></div>
+          <div class="pg-profile-kv"><span>First-Login Password Setup</span><strong>${isFirstLoginPending ? 'First Login Pending (Tenant sets password on 1st login)' : (hasAccount ? 'Active (Completed)' : 'Not Created')}</strong></div>
           <div class="pg-profile-kv"><span>Account Source</span><strong>${tenant.accountStatus === 'reused_linked' ? 'Reused Existing Owner Account' : (hasAccount ? 'Created on PG Registration' : 'Not Created')}</strong></div>
         </div>
+        ${passwordSectionHtml}
+      </div>
+
+      <div class="pg-profile-section" style="margin-top:16px;">
+        <div class="pg-payment-box-header" style="margin-bottom:12px;">
+          <div class="pg-card-title">K. Monthly Bills &amp; Outstanding Dues (${bills.length})</div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:0.82rem;">
+            <span>Total Billed: <strong>${formatInr(tenant.totalBilled)}</strong></span>
+            <span>Paid: <strong style="color:#16A34A;">${formatInr(tenant.totalBillsPaid)}</strong></span>
+            <span>Outstanding Dues: <strong style="color:${outstandingDues > 0 ? '#DC2626' : '#16A34A'};">${formatInr(outstandingDues)}</strong></span>
+          </div>
+        </div>
+        ${bills.length === 0 ? `<div class="pg-empty-box">No monthly bills generated for ${esc(tenant.name)} yet.</div>` : `
+          <div class="pg-table-wrap">
+            <table class="pg-table">
+              <thead>
+                <tr>
+                  <th>Bill Month</th>
+                  <th>Bill #</th>
+                  <th style="text-align:right;">Rent + Prev Due</th>
+                  <th style="text-align:right;">Paid</th>
+                  <th style="text-align:right;">Remaining</th>
+                  <th>Status</th>
+                  <th style="text-align:right;">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${bills.map(b => `
+                  <tr>
+                    <td><strong>${esc(formatBillMonthLabel(b.billingMonth))}</strong></td>
+                    <td style="font-family:monospace;font-size:0.8rem;">${esc(b.billNumber || b.id)}</td>
+                    <td style="text-align:right;">${formatInr(b.totalPayable)}</td>
+                    <td style="text-align:right;color:#16A34A;">${formatInr(b.paidAmount ?? b.totalPaid ?? 0)}</td>
+                    <td style="text-align:right;font-weight:700;color:${b.currentBillRemaining > 0 ? '#DC2626' : '#0F172A'};">${formatInr(b.currentBillRemaining)}</td>
+                    <td>${paymentBadgeHtml(b.paymentStatus)}</td>
+                    <td style="text-align:right;">
+                      ${!b.isLegacyPropertyBill ? `<button type="button" class="pg-btn pg-btn-secondary" style="padding:4px 9px;font-size:0.76rem;" onclick="openPgBillDetailsModal('${esc(b.id)}')">View Bill</button>` : '<span style="font-size:0.74rem;color:#64748B;">Property Bill</span>'}
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
       </div>
 
       <div class="pg-profile-section" style="margin-top:16px;">
@@ -3280,14 +3545,10 @@
                 ${payments.map(p => `
                   <tr>
                     <td>${esc(p.paymentDate || '—')}</td>
-                    <td>
-                      <span class="pg-status-badge ${p.paymentCategory === 'security_deposit' ? 'pg-badge-purple' : 'pg-status-paid'}">
-                        ${p.paymentCategory === 'security_deposit' ? 'Security Deposit' : 'Advance Rent'}
-                      </span>
-                    </td>
+                    <td>${paymentCategoryBadge(p.paymentCategory)}</td>
                     <td>${esc(p.paymentMethod || 'Cash')}</td>
                     <td style="font-family:monospace;font-size:0.78rem;">${esc(p.transactionReference || '—')}</td>
-                    <td>${esc(p.notes || '—')}</td>
+                    <td>${esc(p.notes || (p.billNumber ? `Bill ${p.billNumber}` : '—'))}</td>
                     <td style="text-align:right;font-weight:700;">${formatInr(p.amount)}</td>
                   </tr>
                 `).join('')}
@@ -3339,6 +3600,83 @@
     `;
   }
 
+  window.handleRevealPgTempPassword = async function (pgTenantId) {
+    try {
+      const res = await svc().revealPgTenantTempPassword(pgTenantId);
+      if (res && res.available && res.temporaryPassword) {
+        _pgTenantUiState.revealedTempPassByTenantId[pgTenantId] = {
+          password: res.temporaryPassword,
+          error: null
+        };
+      } else {
+        _pgTenantUiState.revealedTempPassByTenantId[pgTenantId] = {
+          password: null,
+          error: (res && res.message) || 'Temporary password unavailable. Use Reset Password to generate a new temporary password.'
+        };
+      }
+    } catch (err) {
+      _pgTenantUiState.revealedTempPassByTenantId[pgTenantId] = {
+        password: null,
+        error: err.message || 'Unable to retrieve temporary password.'
+      };
+    }
+    renderPgTenantsPanel();
+  };
+
+  window.handleHidePgTempPassword = function (pgTenantId) {
+    if (_pgTenantUiState.revealedTempPassByTenantId) {
+      delete _pgTenantUiState.revealedTempPassByTenantId[pgTenantId];
+    }
+    renderPgTenantsPanel();
+  };
+
+  window.openPgResetPasswordConfirmModal = function (pgTenantId) {
+    const profile = typeof svc().getHydratedPgTenantProfile === 'function'
+      ? svc().getHydratedPgTenantProfile(pgTenantId)
+      : (svc().state.pgTenants || []).find(t => t.id === pgTenantId);
+    if (!profile) return;
+
+    openPgDynamicModal(
+      'modalPgResetTenantPassword',
+      `Reset Tenant App Password — ${esc(profile.name)}`,
+      `
+        <div class="pg-alert-banner pg-alert-info" style="margin-bottom:12px;">
+          This generates a fresh temporary password for <strong>${esc(profile.name)}</strong> (Login ID: <code>${esc(profile.authLoginId || profile.mobileNumber)}</code>), revokes previous sessions, and requires them to set a new personal password on their next Rentora Tenant App login.
+        </div>
+        <div style="font-size:0.84rem;color:#475569;line-height:1.5;">
+          • Reuses the existing tenant account (no duplicate tenant or auth record created).<br>
+          • Previous personal password is never displayed or retrieved.<br>
+          • New temporary password is encrypted on the server and cleared automatically once the tenant logs in.
+        </div>
+      `,
+      `
+        <button type="button" class="pg-btn pg-btn-secondary" onclick="closePgDynamicModal('modalPgResetTenantPassword')">Cancel</button>
+        <button type="button" id="pgBtnConfirmResetPassword" class="pg-btn pg-btn-danger" onclick="confirmPgResetTenantPassword('${esc(pgTenantId)}')">Confirm Reset Password</button>
+      `
+    );
+  };
+
+  window.confirmPgResetTenantPassword = async function (pgTenantId) {
+    const btn = document.getElementById('pgBtnConfirmResetPassword');
+    if (btn) { btn.disabled = true; btn.textContent = 'Resetting...'; }
+    try {
+      const res = await svc().resetPgTenantPassword(pgTenantId);
+      closePgDynamicModal('modalPgResetTenantPassword');
+      if (res && res.temporaryPassword) {
+        _pgTenantUiState.revealedTempPassByTenantId[pgTenantId] = {
+          password: res.temporaryPassword,
+          error: null
+        };
+      }
+      renderPgTenantsPanel();
+      toast('New temporary password generated. Share it with the tenant for first-login password setup.', 'success');
+    } catch (err) {
+      toast(err.message || 'Failed to reset tenant password', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm Reset Password'; }
+    }
+  };
+
   function renderPgTenantsPanel() {
     const container = document.getElementById('pgTenantsWorkspace');
     if (!container) return;
@@ -3352,11 +3690,13 @@
   }
 
   window.openPgEditTenantModal = function (tenantId) {
-    const tenant = (svc().state.pgTenants || []).find(t => t.id === tenantId);
+    const tenant = typeof svc().getHydratedPgTenantProfile === 'function'
+      ? svc().getHydratedPgTenantProfile(tenantId)
+      : (svc().state.pgTenants || []).find(t => t.id === tenantId);
     if (!tenant) return;
     document.getElementById('pgEditTenantId').value = tenant.id;
     document.getElementById('pgEditTenantName').value = tenant.name || '';
-    document.getElementById('pgEditTenantMobile').value = tenant.mobile || '';
+    document.getElementById('pgEditTenantMobile').value = tenant.mobileNumber || tenant.mobile || '';
     document.getElementById('pgEditTenantEmail').value = tenant.email || '';
     document.getElementById('pgEditTenantGender').value = tenant.gender || 'Male';
     document.getElementById('pgEditTenantOccupation').value = tenant.occupation || '';
@@ -3372,7 +3712,9 @@
       const opt = Array.from(idSel.options).find(o => o.value.toLowerCase() === nextIdType.toLowerCase());
       idSel.value = opt ? opt.value : 'Aadhaar Card';
     }
-    document.getElementById('pgEditTenantIdNumber').value = tenant.documentNumber || '';
+    document.getElementById('pgEditTenantIdNumber').value = (tenant.documentNumber && tenant.documentNumber !== '—' && tenant.documentNumber !== 'Restricted')
+      ? tenant.documentNumber
+      : '';
     if (typeof window.openModal === 'function') window.openModal('modalPgEditTenant');
   };
 

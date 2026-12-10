@@ -306,5 +306,11 @@ service cloud.firestore {
     match /pg_settings/{userId} {
       allow read, write: if isAuthenticated() && request.auth.uid == userId;
     }
+
+    // PG Encrypted Temporary Credentials Vault (Server-Side Admin SDK Only)
+    // Browser clients can never read or write temporary credentials directly.
+    match /pg_temp_credentials/{credId} {
+      allow read, write: if false;
+    }
   }
 }

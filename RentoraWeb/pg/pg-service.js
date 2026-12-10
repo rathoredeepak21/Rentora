@@ -104,7 +104,7 @@
         status: 'active', moveInDate: '2026-10-01',
         advancePeriod: '2026-12', advanceDueAmount: 7000, advancePaidAmount: 7000, advanceRemainingAmount: 0, advancePaymentStatus: 'paid',
         securityDepositAmount: 7000, securityDepositPaidAmount: 7000, securityDepositRemainingAmount: 0, securityDepositStatus: 'paid', securityDepositRefundable: true,
-        paymentStatus: 'paid', accountStatus: 'active', loginStatus: 'active', authLoginId: '9876543210', isFirstLogin: false,
+        paymentStatus: 'paid', accountStatus: 'active', loginStatus: 'active', tenantAuthUid: 'demo_auth_9876543210', authLoginId: '9876543210', isFirstLogin: false,
         createdAt: '2026-10-01T10:00:00Z'
       },
       {
@@ -118,7 +118,7 @@
         status: 'active', moveInDate: '2026-10-03',
         advancePeriod: '2026-12', advanceDueAmount: 7500, advancePaidAmount: 4000, advanceRemainingAmount: 3500, advancePaymentStatus: 'partial',
         securityDepositAmount: 6500, securityDepositPaidAmount: 6500, securityDepositRemainingAmount: 0, securityDepositStatus: 'paid', securityDepositRefundable: true,
-        paymentStatus: 'partial', accountStatus: 'active', loginStatus: 'active', authLoginId: '9822211002', isFirstLogin: true,
+        paymentStatus: 'partial', accountStatus: 'active', loginStatus: 'active', tenantAuthUid: 'demo_auth_9822211002', authLoginId: '9822211002', isFirstLogin: true, hasTempCredentialVault: true,
         createdAt: '2026-10-03T10:00:00Z'
       },
       {
@@ -260,12 +260,20 @@
     pgAdvanceCredits: [],
     pgTransferAdjustments: [],
     pgFinancialLedger: [],
+    linkedUsers: [],
+    legacyTenants: [],
+    legacyBills: [],
+    legacyPayments: [],
+    legacyProperties: [],
+    legacyUnits: [],
+    _demoTempCredVault: {},
     pgSettings: null,
     activeRoute: 'dashboard',
     loading: false,
     unsubscribers: [],
     ownerProfile: null
   };
+  const _pendingRoomCreateKeys = new Set();
 
   function getDb() {
     return window.fbDb || null;
@@ -308,6 +316,13 @@
     pgState.pgAdvanceCredits = [];
     pgState.pgTransferAdjustments = [];
     pgState.pgFinancialLedger = [];
+    pgState.linkedUsers = [];
+    pgState.legacyTenants = [];
+    pgState.legacyBills = [];
+    pgState.legacyPayments = [];
+    pgState.legacyProperties = [];
+    pgState.legacyUnits = [];
+    pgState._demoTempCredVault = {};
     pgState.pgSettings = null;
     pgState.ownerProfile = null;
     notifyRender();
@@ -326,6 +341,15 @@
     pgState.pgAdvanceCredits = [];
     pgState.pgTransferAdjustments = [];
     pgState.pgFinancialLedger = [];
+    pgState.linkedUsers = [];
+    pgState.legacyTenants = [];
+    pgState.legacyBills = [];
+    pgState.legacyPayments = [];
+    pgState.legacyProperties = [];
+    pgState.legacyUnits = [];
+    pgState._demoTempCredVault = {
+      'pgt-2': 'Rent@9822'
+    };
     pgState.pgSettings = { ...PG_DEMO_FIXTURES.pgSettings };
     pgState.ownerProfile = {
       uid: 'demo-user-1',
@@ -442,7 +466,52 @@
         notifyRender();
       }, err => console.warn('PG transfer adjustments sync notice:', err.message));
 
-    pgState.unsubscribers.push(unsubProps, unsubRooms, unsubBeds, unsubTenants, unsubPayments, unsubBills, unsubSettings, unsubTransfers, unsubCredits, unsubLedger, unsubAdj);
+    // Read-only owner-scoped hydration from Tenant/Landlord collections so linked PG accounts show complete profiles & history
+    const unsubUsers = fbDb.collection('users')
+      .where('ownerId', '==', ownerId)
+      .onSnapshot(snapshot => {
+        pgState.linkedUsers = snapshot.docs.map(doc => ({ id: doc.id, uid: doc.id, ...doc.data() }));
+        notifyRender();
+      }, err => console.warn('PG linked users sync notice:', err.message));
+
+    const unsubLegacyTenants = fbDb.collection('tenants')
+      .where('ownerId', '==', ownerId)
+      .onSnapshot(snapshot => {
+        pgState.legacyTenants = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        notifyRender();
+      }, err => console.warn('PG linked tenants sync notice:', err.message));
+
+    const unsubLegacyProps = fbDb.collection('properties')
+      .where('ownerId', '==', ownerId)
+      .onSnapshot(snapshot => {
+        pgState.legacyProperties = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      }, err => console.warn('PG linked properties sync notice:', err.message));
+
+    const unsubLegacyUnits = fbDb.collection('units')
+      .where('ownerId', '==', ownerId)
+      .onSnapshot(snapshot => {
+        pgState.legacyUnits = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      }, err => console.warn('PG linked units sync notice:', err.message));
+
+    const unsubLegacyBills = fbDb.collection('bills')
+      .where('ownerId', '==', ownerId)
+      .onSnapshot(snapshot => {
+        pgState.legacyBills = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        notifyRender();
+      }, err => console.warn('PG linked bills sync notice:', err.message));
+
+    const unsubLegacyPayments = fbDb.collection('payments')
+      .where('ownerId', '==', ownerId)
+      .onSnapshot(snapshot => {
+        pgState.legacyPayments = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        notifyRender();
+      }, err => console.warn('PG linked payments sync notice:', err.message));
+
+    pgState.unsubscribers.push(
+      unsubProps, unsubRooms, unsubBeds, unsubTenants, unsubPayments, unsubBills,
+      unsubSettings, unsubTransfers, unsubCredits, unsubLedger, unsubAdj,
+      unsubUsers, unsubLegacyTenants, unsubLegacyProps, unsubLegacyUnits, unsubLegacyBills, unsubLegacyPayments
+    );
   }
 
   function switchActivePgProperty(pgId) {
@@ -838,6 +907,17 @@
     return String(val == null ? '' : val).trim().toLowerCase();
   }
 
+  function normalizeFloorKey(val) {
+    return String(val == null || String(val).trim() === '' ? '1st Floor' : val)
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
+  }
+
+  function sanitizeDocKeyPart(val) {
+    return String(val || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 64) || 'x';
+  }
+
   function resolveSharingConfig(sharingType, customBedCount) {
     const raw = String(sharingType || 'Single').trim();
     const lower = raw.toLowerCase();
@@ -892,17 +972,31 @@
       throw new Error('Default Monthly Rent Per Bed must be 0 or greater.');
     }
 
-    // Safety Rule: Prevent duplicate room numbers within the same PG
-    const dupRoom = pgState.pgRooms.find(
-      r => r.pgId === pgId && normalizeKey(r.roomNumber) === normalizeKey(roomNumber)
-    );
-    if (dupRoom) {
-      throw new Error(`Room number "${roomNumber}" already exists in ${pg.name}.`);
-    }
-
     const sharingCfg = resolveSharingConfig(payload.sharingType, payload.customSharingCount ?? payload.totalBeds);
     const user = getAuthUser();
     const ownerId = user ? user.uid : 'demo-user-1';
+    const floorKey = normalizeFloorKey(floor);
+    const roomKey = normalizeKey(roomNumber);
+    const lockKey = `${pgId}::${floorKey}::${roomKey}`;
+
+    if (_pendingRoomCreateKeys.has(lockKey)) {
+      throw new Error(`Room "${roomNumber}" (${floor}) creation is already in progress.`);
+    }
+
+    // Safety Rule: Prevent duplicate room numbers within the same PG and floor
+    // (Allows the same room number on different floors cleanly)
+    const dupRoom = pgState.pgRooms.find(
+      r => r.pgId === pgId &&
+        normalizeKey(r.roomNumber) === roomKey &&
+        normalizeFloorKey(r.floor) === floorKey
+    );
+    if (dupRoom) {
+      throw new Error(`Room number "${roomNumber}" already exists on ${dupRoom.floor || floor} in ${pg.name}.`);
+    }
+
+    const fbDb = getDb();
+    let createdRoom;
+    const createdBeds = [];
     const now = new Date().toISOString();
 
     const roomData = {
@@ -921,57 +1015,89 @@
       updatedAt: now
     };
 
-    const fbDb = getDb();
-    let createdRoom;
-    const createdBeds = [];
+    _pendingRoomCreateKeys.add(lockKey);
+    try {
+      if (user && !isDemo() && fbDb) {
+        // Check live Firestore docs too so stale snapshots can never allow duplicate room creation
+        const liveSnap = await fbDb.collection('pg_rooms')
+          .where('ownerId', '==', ownerId)
+          .where('pgId', '==', pgId)
+          .get();
+        const liveDup = liveSnap.docs.find(d => {
+          const rd = d.data() || {};
+          return normalizeKey(rd.roomNumber) === roomKey && normalizeFloorKey(rd.floor) === floorKey;
+        });
+        if (liveDup) {
+          throw new Error(`Room number "${roomNumber}" already exists on ${floor} in ${pg.name}.`);
+        }
 
-    if (user && !isDemo() && fbDb) {
-      // Create room first so Firestore Security Rules (belongsToOwnerPgRoom) can verify exists(pg_rooms/{roomId})
-      const roomRef = await fbDb.collection('pg_rooms').add(roomData);
-      createdRoom = { id: roomRef.id, ...roomData };
+        // Deterministic document ID + transaction prevents concurrent/double-click duplicates atomically
+        const deterministicRoomId = `pgr_${sanitizeDocKeyPart(pgId)}_${sanitizeDocKeyPart(floorKey)}_${sanitizeDocKeyPart(roomKey)}`;
+        const roomRef = fbDb.collection('pg_rooms').doc(deterministicRoomId);
+        await fbDb.runTransaction(async (tx) => {
+          const snap = await tx.get(roomRef);
+          if (snap.exists) {
+            throw new Error(`Room number "${roomNumber}" already exists on ${floor} in ${pg.name}.`);
+          }
+          tx.set(roomRef, roomData);
+        });
+        createdRoom = { id: roomRef.id, ...roomData };
 
-      const batch = fbDb.batch();
-      for (let i = 1; i <= sharingCfg.totalBeds; i++) {
-        const bedRef = fbDb.collection('pg_beds').doc();
-        const bedData = {
-          ownerId,
-          pgId,
-          roomId: roomRef.id,
-          roomNumber,
-          bedNumber: `Bed ${i}`,
-          monthlyRent: defaultBedRent,
-          status: status === 'inactive' ? 'inactive' : 'vacant',
-          currentTenantId: null,
-          currentTenantName: null,
-          createdAt: now,
-          updatedAt: now
-        };
-        batch.set(bedRef, bedData);
-        createdBeds.push({ id: bedRef.id, ...bedData });
+        const batch = fbDb.batch();
+        for (let i = 1; i <= sharingCfg.totalBeds; i++) {
+          const bedRef = fbDb.collection('pg_beds').doc();
+          const bedData = {
+            ownerId,
+            pgId,
+            roomId: roomRef.id,
+            roomNumber,
+            floor,
+            bedNumber: `Bed ${i}`,
+            monthlyRent: defaultBedRent,
+            status: status === 'inactive' ? 'inactive' : 'vacant',
+            currentTenantId: null,
+            currentTenantName: null,
+            createdAt: now,
+            updatedAt: now
+          };
+          batch.set(bedRef, bedData);
+          createdBeds.push({ id: bedRef.id, ...bedData });
+        }
+        await batch.commit();
+      } else {
+        const dupAgain = pgState.pgRooms.find(
+          r => r.pgId === pgId &&
+            normalizeKey(r.roomNumber) === roomKey &&
+            normalizeFloorKey(r.floor) === floorKey
+        );
+        if (dupAgain) {
+          throw new Error(`Room number "${roomNumber}" already exists on ${floor} in ${pg.name}.`);
+        }
+        const roomId = `pgr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        createdRoom = { id: roomId, ...roomData };
+        pgState.pgRooms.push(createdRoom);
+        for (let i = 1; i <= sharingCfg.totalBeds; i++) {
+          const bed = {
+            id: `pgb_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+            ownerId,
+            pgId,
+            roomId,
+            roomNumber,
+            floor,
+            bedNumber: `Bed ${i}`,
+            monthlyRent: defaultBedRent,
+            status: status === 'inactive' ? 'inactive' : 'vacant',
+            currentTenantId: null,
+            currentTenantName: null,
+            createdAt: now,
+            updatedAt: now
+          };
+          pgState.pgBeds.push(bed);
+          createdBeds.push(bed);
+        }
       }
-      await batch.commit();
-    } else {
-      const roomId = `pgr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      createdRoom = { id: roomId, ...roomData };
-      pgState.pgRooms.push(createdRoom);
-      for (let i = 1; i <= sharingCfg.totalBeds; i++) {
-        const bed = {
-          id: `pgb_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-          ownerId,
-          pgId,
-          roomId,
-          roomNumber,
-          bedNumber: `Bed ${i}`,
-          monthlyRent: defaultBedRent,
-          status: status === 'inactive' ? 'inactive' : 'vacant',
-          currentTenantId: null,
-          currentTenantName: null,
-          createdAt: now,
-          updatedAt: now
-        };
-        pgState.pgBeds.push(bed);
-        createdBeds.push(bed);
-      }
+    } finally {
+      _pendingRoomCreateKeys.delete(lockKey);
     }
 
     // Keep local state synchronized immediately for responsive UI
@@ -1005,12 +1131,31 @@
       throw new Error('Default Monthly Rent Per Bed must be 0 or greater.');
     }
 
-    // Safety Rule: Unique room number within the same PG
+    // Safety Rule: Unique room number within the same PG and floor
+    const floorKey = normalizeFloorKey(floor);
+    const roomKey = normalizeKey(roomNumber);
     const dupRoom = pgState.pgRooms.find(
-      r => r.pgId === pgId && r.id !== roomId && normalizeKey(r.roomNumber) === normalizeKey(roomNumber)
+      r => r.pgId === pgId && r.id !== roomId && normalizeKey(r.roomNumber) === roomKey && normalizeFloorKey(r.floor) === floorKey
     );
     if (dupRoom) {
-      throw new Error(`Room number "${roomNumber}" already exists in ${pg ? pg.name : 'this PG'}.`);
+      throw new Error(`Room number "${roomNumber}" already exists on ${floor} in ${pg ? pg.name : 'this PG'}.`);
+    }
+
+    const liveUser = getAuthUser();
+    const liveDb = getDb();
+    if (liveUser && !isDemo() && liveDb) {
+      const existingSnap = await liveDb.collection('pg_rooms')
+        .where('ownerId', '==', existingRoom.ownerId || liveUser.uid)
+        .where('pgId', '==', pgId)
+        .get();
+      const liveDup = existingSnap.docs.find(d => {
+        if (d.id === roomId) return false;
+        const dd = d.data() || {};
+        return normalizeKey(dd.roomNumber) === roomKey && normalizeFloorKey(dd.floor) === floorKey;
+      });
+      if (liveDup) {
+        throw new Error(`Room number "${roomNumber}" already exists on ${floor} in ${pg ? pg.name : 'this PG'}.`);
+      }
     }
 
     const sharingCfg = resolveSharingConfig(
@@ -1101,6 +1246,7 @@
     const fbDb = getDb();
     const removeIds = new Set(bedsToRemove.map(b => b.id));
     const roomNumberChanged = roomNumber !== existingRoom.roomNumber;
+    const floorChanged = floor !== (existingRoom.floor || '1st Floor');
 
     if (user && !isDemo() && fbDb) {
       const batch = fbDb.batch();
@@ -1111,17 +1257,19 @@
       });
 
       bedsToAdd.forEach(b => {
+        b.floor = floor;
         const ref = fbDb.collection('pg_beds').doc();
         b.id = ref.id;
         batch.set(ref, b);
       });
 
-      if (roomNumberChanged) {
+      if (roomNumberChanged || floorChanged) {
         roomBeds
           .filter(b => !removeIds.has(b.id))
           .forEach(b => {
             batch.update(fbDb.collection('pg_beds').doc(b.id), {
               roomNumber,
+              floor,
               updatedAt: now
             });
           });
@@ -1130,6 +1278,7 @@
       await batch.commit();
     } else {
       bedsToAdd.forEach((b, i) => {
+        b.floor = floor;
         b.id = `pgb_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
       });
     }
@@ -1138,9 +1287,12 @@
     if (removeIds.size > 0) {
       pgState.pgBeds = pgState.pgBeds.filter(b => !removeIds.has(b.id));
     }
-    if (roomNumberChanged) {
+    if (roomNumberChanged || floorChanged) {
       pgState.pgBeds.forEach(b => {
-        if (b.roomId === roomId) b.roomNumber = roomNumber;
+        if (b.roomId === roomId) {
+          b.roomNumber = roomNumber;
+          b.floor = floor;
+        }
       });
     }
     bedsToAdd.forEach(b => {
@@ -1152,6 +1304,188 @@
       room: pgState.pgRooms[roomIdx],
       addedBeds: bedsToAdd.length,
       removedBeds: bedsToRemove.length
+    };
+  }
+
+  function detectDuplicatePgRooms(pgId) {
+    const targetPgId = pgId || getActivePgId();
+    const rooms = (pgState.pgRooms || []).filter(r => !targetPgId || r.pgId === targetPgId);
+    const groups = new Map();
+
+    rooms.forEach(r => {
+      const fk = normalizeFloorKey(r.floor);
+      const rk = normalizeKey(r.roomNumber);
+      const groupKey = `${r.pgId}::${fk}::${rk}`;
+      if (!groups.has(groupKey)) groups.set(groupKey, []);
+      groups.get(groupKey).push(r);
+    });
+
+    const out = [];
+    groups.forEach((list, groupKey) => {
+      if (list.length < 2) return;
+      const scored = list.map(r => {
+        const beds = (pgState.pgBeds || []).filter(b => b.roomId === r.id && b.pgId === r.pgId);
+        const occupiedBeds = beds.filter(isBedOccupied);
+        const activeTenants = (pgState.pgTenants || []).filter(t => t.roomId === r.id && t.pgId === r.pgId && (t.status === 'active' || !t.status));
+        const allTenants = (pgState.pgTenants || []).filter(t => t.roomId === r.id && t.pgId === r.pgId);
+        const billsCount = (pgState.pgBills || []).filter(b => b.roomId === r.id && b.pgId === r.pgId).length;
+        const paymentsCount = (pgState.pgPayments || []).filter(p => p.roomId === r.id && p.pgId === r.pgId).length;
+        const transfersCount = (pgState.pgTransfers || []).filter(tr => tr.fromRoomId === r.id || tr.toRoomId === r.id).length;
+        const zeroReferences = occupiedBeds.length === 0 && allTenants.length === 0 && billsCount === 0 && paymentsCount === 0 && transfersCount === 0;
+        return {
+          room: r,
+          beds,
+          occupiedCount: occupiedBeds.length,
+          vacantCount: beds.filter(b => !isBedOccupied(b)).length,
+          activeTenantsCount: activeTenants.length,
+          billsCount,
+          paymentsCount,
+          transfersCount,
+          zeroReferences
+        };
+      }).sort((a, b) => {
+        if (b.activeTenantsCount !== a.activeTenantsCount) return b.activeTenantsCount - a.activeTenantsCount;
+        if (b.occupiedCount !== a.occupiedCount) return b.occupiedCount - a.occupiedCount;
+        const histB = b.billsCount + b.paymentsCount + b.transfersCount;
+        const histA = a.billsCount + a.paymentsCount + a.transfersCount;
+        if (histB !== histA) return histB - histA;
+        if (b.beds.length !== a.beds.length) return b.beds.length - a.beds.length;
+        return String(a.room.createdAt || '').localeCompare(String(b.room.createdAt || ''));
+      });
+
+      const canonical = scored[0];
+      const duplicates = scored.slice(1);
+      out.push({
+        groupKey,
+        pgId: canonical.room.pgId,
+        roomNumber: canonical.room.roomNumber,
+        floor: canonical.room.floor || '1st Floor',
+        canonical,
+        duplicates,
+        allEntries: scored,
+        isSafeAutoClean: duplicates.every(d => d.zeroReferences)
+      });
+    });
+    return out;
+  }
+
+  async function mergeDuplicatePgRooms(pgId, options = {}) {
+    const groups = detectDuplicatePgRooms(pgId).filter(g => !options.groupKey || g.groupKey === options.groupKey);
+    if (groups.length === 0) {
+      return { mergedGroups: 0, removedRoomIds: [], migratedBedIds: [], removedEmptyBedIds: [] };
+    }
+
+    const user = getAuthUser();
+    const fbDb = getDb();
+    const now = new Date().toISOString();
+    const removedRoomIds = [];
+    const migratedBedIds = [];
+    const removedEmptyBedIds = [];
+
+    for (const grp of groups) {
+      let canonicalEntry = grp.allEntries.find(e => options.canonicalRoomId && e.room.id === options.canonicalRoomId) || grp.canonical;
+      const dupEntries = grp.allEntries.filter(e => e.room.id !== canonicalEntry.room.id);
+      const canonRoom = canonicalEntry.room;
+      const canonBeds = (pgState.pgBeds || []).filter(b => b.roomId === canonRoom.id && b.pgId === canonRoom.pgId).slice();
+      const batch = (user && !isDemo() && fbDb) ? fbDb.batch() : null;
+
+      for (const dup of dupEntries) {
+        const dupBeds = dup.beds || [];
+        for (const b of dupBeds) {
+          const isLinkedToRecord = isBedOccupied(b) ||
+            (pgState.pgTenants || []).some(t => t.bedId === b.id) ||
+            (pgState.pgBills || []).some(bl => bl.bedId === b.id) ||
+            (pgState.pgPayments || []).some(pm => pm.bedId === b.id);
+
+          if (!isLinkedToRecord && dup.zeroReferences && options.preserveEmptyDuplicateBeds !== true) {
+            if (batch) batch.delete(fbDb.collection('pg_beds').doc(b.id));
+            pgState.pgBeds = pgState.pgBeds.filter(x => x.id !== b.id);
+            removedEmptyBedIds.push(b.id);
+            continue;
+          }
+
+          // Migrate legitimate/occupied/referenced bed safely without altering rent or tenant link
+          const conflict = canonBeds.some(cb => normalizeKey(cb.bedNumber) === normalizeKey(b.bedNumber));
+          const nextBedNumber = conflict ? generateNextBedNumber(canonBeds) : b.bedNumber;
+          const bedPatch = {
+            roomId: canonRoom.id,
+            roomNumber: canonRoom.roomNumber,
+            bedNumber: nextBedNumber,
+            updatedAt: now
+          };
+          if (batch) batch.update(fbDb.collection('pg_beds').doc(b.id), bedPatch);
+          const bIdx = pgState.pgBeds.findIndex(x => x.id === b.id);
+          if (bIdx !== -1) {
+            pgState.pgBeds[bIdx] = { ...pgState.pgBeds[bIdx], ...bedPatch };
+            canonBeds.push(pgState.pgBeds[bIdx]);
+          }
+          migratedBedIds.push(b.id);
+        }
+
+        // Repoint any tenants, bills, payments, and transfers from duplicate roomId -> canonical roomId cleanly
+        const affectedTenants = (pgState.pgTenants || []).filter(t => t.roomId === dup.room.id && t.pgId === dup.room.pgId);
+        affectedTenants.forEach(t => {
+          const migratedBed = (pgState.pgBeds || []).find(b => b.id === t.bedId);
+          const tPatch = {
+            roomId: canonRoom.id,
+            roomNumber: canonRoom.roomNumber,
+            floor: canonRoom.floor || t.floor,
+            ...(migratedBed ? { bedNumber: migratedBed.bedNumber } : {}),
+            updatedAt: now
+          };
+          if (batch) batch.update(fbDb.collection('pg_tenants').doc(t.id), tPatch);
+          Object.assign(t, tPatch);
+        });
+
+        const affectedBills = (pgState.pgBills || []).filter(bl => bl.roomId === dup.room.id && bl.pgId === dup.room.pgId);
+        affectedBills.forEach(bl => {
+          if (batch) batch.update(fbDb.collection('pg_bills').doc(bl.id), { roomId: canonRoom.id, updatedAt: now });
+          bl.roomId = canonRoom.id;
+        });
+
+        const affectedPayments = (pgState.pgPayments || []).filter(pm => pm.roomId === dup.room.id && pm.pgId === dup.room.pgId);
+        affectedPayments.forEach(pm => {
+          if (batch) batch.update(fbDb.collection('pg_payments').doc(pm.id), { roomId: canonRoom.id });
+          pm.roomId = canonRoom.id;
+        });
+
+        const affectedTransfers = (pgState.pgTransfers || []).filter(tr => tr.fromRoomId === dup.room.id || tr.toRoomId === dup.room.id);
+        affectedTransfers.forEach(tr => {
+          if (tr.fromRoomId === dup.room.id) tr.fromRoomId = canonRoom.id;
+          if (tr.toRoomId === dup.room.id) tr.toRoomId = canonRoom.id;
+        });
+
+        // Remove ONLY the emptied redundant room shell
+        if (batch) batch.delete(fbDb.collection('pg_rooms').doc(dup.room.id));
+        pgState.pgRooms = pgState.pgRooms.filter(r => r.id !== dup.room.id);
+        removedRoomIds.push(dup.room.id);
+      }
+
+      // Recalculate canonical room totalBeds & sharing cleanly
+      const finalCount = canonBeds.length;
+      const inferred = inferSharingFromBedCount(finalCount, canonRoom.sharingType);
+      const canonPatch = {
+        totalBeds: finalCount,
+        sharingType: inferred.sharingType,
+        customSharingCount: inferred.customSharingCount,
+        updatedAt: now
+      };
+      if (batch) {
+        batch.update(fbDb.collection('pg_rooms').doc(canonRoom.id), canonPatch);
+        await batch.commit();
+      }
+      const crIdx = pgState.pgRooms.findIndex(r => r.id === canonRoom.id);
+      if (crIdx !== -1) {
+        pgState.pgRooms[crIdx] = { ...pgState.pgRooms[crIdx], ...canonPatch };
+      }
+    }
+
+    notifyRender();
+    return {
+      mergedGroups: groups.length,
+      removedRoomIds,
+      migratedBedIds,
+      removedEmptyBedIds
     };
   }
 
@@ -1806,6 +2140,7 @@
     let accountMode = 'not_created';
     let isFirstLogin = false;
     let issuedTempPassword = null;
+    let linkedTenantId = null;
 
     if (createTenantLogin) {
       if (user && !isDemo() && fbDb) {
@@ -1814,6 +2149,7 @@
           tenantAuthUid = existingUser.uid;
           accountMode = 'reused_linked';
           isFirstLogin = Boolean(existingUser.data && existingUser.data.isFirstLogin);
+          linkedTenantId = (existingUser.data && existingUser.data.tenantId) || null;
         } else {
           issuedTempPassword = tempPasswordInput || generateSecureTempPassword();
           const createdAuth = await createFirebaseTenantAuthUser(cleanMobile, issuedTempPassword);
@@ -1829,6 +2165,7 @@
           tenantAuthUid = prevDemoUser.tenantAuthUid;
           accountMode = 'reused_linked';
           isFirstLogin = Boolean(prevDemoUser.isFirstLogin);
+          linkedTenantId = prevDemoUser.linkedTenantId || null;
         } else {
           issuedTempPassword = tempPasswordInput || generateSecureTempPassword();
           tenantAuthUid = `demo_auth_${cleanMobile}`;
@@ -1838,12 +2175,26 @@
       }
     }
 
+    const electricityBillType = payload.electricityBillType !== undefined
+      ? String(payload.electricityBillType || '').trim()
+      : (pg.electricityBillType || 'included');
+    const electricityFixedAmount = payload.electricityFixedAmount !== undefined
+      ? Number(payload.electricityFixedAmount)
+      : (pg.electricityFixedAmount !== undefined ? Number(pg.electricityFixedAmount) : null);
+    const electricityRatePerUnit = payload.electricityRatePerUnit !== undefined
+      ? Number(payload.electricityRatePerUnit)
+      : (pg.electricityRatePerUnit !== undefined ? Number(pg.electricityRatePerUnit) : null);
+    const initialMeterReading = payload.initialMeterReading !== undefined && payload.initialMeterReading !== ''
+      ? Number(payload.initialMeterReading)
+      : null;
+
     const tenantPayload = {
       ownerId,
       pgId,
       pgName: pg.name,
       roomId,
       roomNumber: room.roomNumber,
+      floor: room.floor || '1st Floor',
       bedId,
       bedNumber: bed.bedNumber,
       name,
@@ -1866,6 +2217,12 @@
       applicableMonthlyRent: monthlyRent,
       rentConfigVersion: rentResolution.rentConfigVersion,
       rentConfigReference: rentResolution.rentConfigReference,
+      electricityBillType,
+      ...(electricityFixedAmount !== null && !Number.isNaN(electricityFixedAmount) ? { electricityFixedAmount } : {}),
+      ...(electricityRatePerUnit !== null && !Number.isNaN(electricityRatePerUnit) ? { electricityRatePerUnit } : {}),
+      ...(initialMeterReading !== null && !Number.isNaN(initialMeterReading) ? { initialMeterReading } : {}),
+      ...(payload.electricityPlan ? { electricityPlan: String(payload.electricityPlan).trim() } : {}),
+      ...(linkedTenantId ? { linkedTenantId } : {}),
 
       // Advance Rent (separate from Security Deposit)
       advancePeriod,
@@ -1892,6 +2249,7 @@
       accountStatus: createTenantLogin ? (accountMode === 'reused_linked' ? 'reused_linked' : 'active') : 'not_created',
       loginStatus: createTenantLogin ? 'active' : 'not_created',
       isFirstLogin,
+      hasTempCredentialVault: Boolean(accountMode === 'new_created' && issuedTempPassword && isFirstLogin),
 
       status: 'active',
       createdAt: now,
@@ -2071,6 +2429,25 @@
       }
     }
 
+    let vaultStatus = 'not_applicable';
+    if (accountMode === 'new_created' && issuedTempPassword && isFirstLogin) {
+      if (user && !isDemo() && fbDb) {
+        try {
+          await callPgCloudFunction('storePgTempCredential', {
+            pgTenantId: createdTenant.id,
+            temporaryPassword: issuedTempPassword
+          });
+          vaultStatus = 'stored_encrypted';
+        } catch (vaultErr) {
+          vaultStatus = (vaultErr && vaultErr.code === 'FUNCTIONS_UNAVAILABLE') ? 'functions_not_deployed' : 'vault_error';
+        }
+      } else {
+        // Encrypted / segregated session vault for Demo & offline verification (never on pg_tenants/users)
+        pgState._demoTempCredVault[createdTenant.id] = issuedTempPassword;
+        vaultStatus = 'stored_demo_vault';
+      }
+    }
+
     if (!pgState.pgTenants.some(t => t.id === createdTenant.id)) {
       pgState.pgTenants.push(createdTenant);
     }
@@ -2094,7 +2471,8 @@
         accountMode,
         loginId: createTenantLogin ? cleanMobile : null,
         authEmail: createTenantLogin ? authEmail : null,
-        temporaryPassword: accountMode === 'new_created' ? issuedTempPassword : null
+        temporaryPassword: accountMode === 'new_created' ? issuedTempPassword : null,
+        vaultStatus
       }
     };
   }
@@ -4415,6 +4793,420 @@
       .sort((a, b) => String(b.createdAt || b.transactionDate || '').localeCompare(String(a.createdAt || a.transactionDate || '')));
   }
 
+  function formatElectricityPlanSummary(tenant, pg, legacyTenant, legacyProperty) {
+    const t = tenant || {};
+    const lt = legacyTenant || {};
+    const p = pg || {};
+    const lp = legacyProperty || {};
+    if (t.electricityPlan && String(t.electricityPlan).trim()) {
+      return String(t.electricityPlan).trim();
+    }
+    const billType = String(
+      t.electricityBillType || lt.electricityBillType || p.electricityBillType || lp.electricityBillType || 'included'
+    ).toLowerCase();
+    const rate = t.electricityRatePerUnit ?? lt.electricityRatePerUnit ?? p.electricityRatePerUnit ?? lp.electricityRatePerUnit;
+    const fixed = t.electricityFixedAmount ?? lt.electricityFixedAmount ?? p.electricityFixedAmount ?? lp.electricityFixedAmount;
+    const meter = t.initialMeterReading ?? lt.initialMeterReading;
+
+    if (billType === 'fixed' && Number(fixed) > 0) {
+      return `Fixed ₹${Number(fixed).toLocaleString('en-IN')}/mo`;
+    }
+    if (billType === 'metered' || billType === 'per_unit' || billType === 'unit' || (Number(rate) > 0)) {
+      const ratePart = Number(rate) > 0 ? `₹${Number(rate)}/unit` : 'Per Meter Reading';
+      return meter !== undefined && meter !== null && meter !== ''
+        ? `Metered (${ratePart}, Initial Reading: ${meter})`
+        : `Metered (${ratePart})`;
+    }
+    if (billType === 'shared') return 'Shared / Split Meter';
+    return 'Included in Monthly Rent';
+  }
+
+  function findLinkedRecordsForPgTenant(tenant) {
+    if (!tenant) return { linkedUser: null, linkedLegacyTenant: null, linkedProperty: null, linkedUnit: null };
+    const uid = tenant.tenantAuthUid || null;
+    const cleanMob = normalizeKey(tenant.mobileNumber || tenant.mobile || tenant.authLoginId);
+
+    const linkedUser = (pgState.linkedUsers || []).find(u =>
+      (uid && (u.uid === uid || u.id === uid)) ||
+      (tenant.ownerId && u.ownerId === tenant.ownerId && cleanMob && normalizeKey(u.phone || u.mobileNumber) === cleanMob)
+    ) || null;
+
+    const linkedLegacyTenant = (pgState.legacyTenants || []).find(lt =>
+      (tenant.linkedTenantId && lt.id === tenant.linkedTenantId) ||
+      (linkedUser && linkedUser.tenantId && lt.id === linkedUser.tenantId) ||
+      (uid && lt.tenantAuthUid === uid) ||
+      (tenant.ownerId && lt.ownerId === tenant.ownerId && cleanMob && normalizeKey(lt.mobileNumber || lt.mobile) === cleanMob)
+    ) || null;
+
+    const linkedProperty = linkedLegacyTenant
+      ? (pgState.legacyProperties || []).find(pr => pr.id === linkedLegacyTenant.propertyId) || null
+      : null;
+    const linkedUnit = linkedLegacyTenant
+      ? (pgState.legacyUnits || []).find(un => un.id === linkedLegacyTenant.unitId) || null
+      : null;
+
+    return { linkedUser, linkedLegacyTenant, linkedProperty, linkedUnit };
+  }
+
+  function getHydratedPgTenantProfile(pgTenantId, callerOptions = {}) {
+    const tenant = (pgState.pgTenants || []).find(t => t.id === pgTenantId);
+    if (!tenant) return null;
+
+    const currentUser = getAuthUser();
+    const callerOwnerId = callerOptions.ownerId || (currentUser ? currentUser.uid : null);
+    if (!isDemo() && callerOwnerId && tenant.ownerId && tenant.ownerId !== callerOwnerId) {
+      throw new Error('Unauthorized: Cross-owner tenant profile access denied.');
+    }
+
+    const pg = (pgState.pgProperties || []).find(p => p.id === tenant.pgId) || null;
+    const room = (pgState.pgRooms || []).find(r => r.id === tenant.roomId) || null;
+    const bed = (pgState.pgBeds || []).find(b => b.id === tenant.bedId) || null;
+    const { linkedUser, linkedLegacyTenant, linkedProperty, linkedUnit } = findLinkedRecordsForPgTenant(tenant);
+
+    const pickNonEmpty = (...vals) => {
+      for (const v of vals) {
+        if (v !== undefined && v !== null && String(v).trim() !== '') return v;
+      }
+      return '';
+    };
+
+    const isOwnerAuthorized = Boolean(
+      isDemo() || !callerOwnerId || !tenant.ownerId || tenant.ownerId === callerOwnerId
+    );
+
+    const liveIsFirstLogin = (linkedUser && typeof linkedUser.isFirstLogin === 'boolean')
+      ? linkedUser.isFirstLogin
+      : Boolean(tenant.isFirstLogin);
+
+    const hasAccount = Boolean(tenant.tenantAuthUid || tenant.authLoginId || (linkedUser && (linkedUser.uid || linkedUser.id)));
+    const accountLifecycleStatus = !hasAccount
+      ? 'not_created'
+      : (liveIsFirstLogin ? 'first_login_pending' : 'active');
+
+    // Merge PG bills + any unique legacy bills tied to the linked Landlord tenant
+    const pgBills = typeof getPgTenantBills === 'function' ? getPgTenantBills(tenant.id) : [];
+    const seenBillIds = new Set(pgBills.map(b => b.id));
+    const ltId = linkedLegacyTenant ? linkedLegacyTenant.id : null;
+    const extraLegacyBills = (ltId ? (pgState.legacyBills || []).filter(b => b.tenantId === ltId && !seenBillIds.has(b.id)) : [])
+      .map(b => {
+        const due = Math.max(0, Number(b.totalAmount ?? b.amount ?? 0));
+        const paid = Math.max(0, Number(b.paidAmount ?? 0));
+        const rem = Math.max(0, due - paid);
+        return {
+          ...b,
+          billNumber: b.billNumber || b.id,
+          billingMonth: b.billingMonth || b.month || '—',
+          currentRent: Number(b.rentAmount ?? b.amount ?? due),
+          previousDue: Number(b.previousDue ?? 0),
+          totalPayable: due,
+          totalPaid: paid,
+          currentBillRemaining: rem,
+          paymentStatus: rem <= 0 ? 'paid' : (paid > 0 ? 'partial' : 'unpaid'),
+          isLegacyPropertyBill: true
+        };
+      });
+    const allBills = [...pgBills, ...extraLegacyBills].sort((a, b) =>
+      String(b.billingMonth || b.createdAt || '').localeCompare(String(a.billingMonth || a.createdAt || ''))
+    );
+
+    // Merge PG payments + unique legacy payments
+    const pgPays = typeof getPgTenantPayments === 'function' ? getPgTenantPayments(tenant.id) : [];
+    const seenPayIds = new Set(pgPays.map(p => p.id));
+    const extraLegacyPays = (ltId ? (pgState.legacyPayments || []).filter(p => p.tenantId === ltId && !seenPayIds.has(p.id)) : [])
+      .map(p => ({ ...p, isLegacyPropertyPayment: true }));
+    const allPayments = [...pgPays, ...extraLegacyPays].sort((a, b) =>
+      String(b.paymentDate || b.createdAt || '').localeCompare(String(a.paymentDate || a.createdAt || ''))
+    );
+
+    const outstandingDues = allBills.reduce((s, b) => s + Math.max(0, Number(b.currentBillRemaining ?? 0)), 0);
+    const totalBilled = allBills.reduce((s, b) => s + Math.max(0, Number(b.currentRent ?? b.totalPayable ?? 0)), 0);
+    const totalBillsPaid = allBills.reduce((s, b) => s + Math.max(0, Number(b.totalPaid ?? b.paidAmount ?? 0)), 0);
+
+    const idProofType = pickNonEmpty(tenant.idProofType, linkedLegacyTenant && linkedLegacyTenant.idProofType) || 'None';
+    const rawDocNum = pickNonEmpty(tenant.documentNumber, linkedLegacyTenant && linkedLegacyTenant.documentNumber);
+
+    const merged = {
+      ...tenant,
+      name: pickNonEmpty(tenant.name, linkedLegacyTenant && linkedLegacyTenant.name, linkedUser && linkedUser.name) || '—',
+      mobileNumber: pickNonEmpty(tenant.mobileNumber, tenant.mobile, linkedLegacyTenant && (linkedLegacyTenant.mobileNumber || linkedLegacyTenant.mobile), linkedUser && (linkedUser.phone || linkedUser.mobileNumber)),
+      email: pickNonEmpty(tenant.email, linkedUser && linkedUser.contactEmail, linkedLegacyTenant && linkedLegacyTenant.email),
+      gender: pickNonEmpty(tenant.gender, linkedLegacyTenant && linkedLegacyTenant.gender),
+      occupation: pickNonEmpty(tenant.occupation, linkedLegacyTenant && linkedLegacyTenant.occupation),
+      totalMembers: Number(tenant.totalMembers ?? (linkedLegacyTenant && linkedLegacyTenant.totalMembers) ?? 1) || 1,
+      emergencyContact: pickNonEmpty(tenant.emergencyContact, linkedLegacyTenant && linkedLegacyTenant.emergencyContact),
+      currentAddress: pickNonEmpty(tenant.currentAddress, linkedLegacyTenant && linkedLegacyTenant.currentAddress, linkedLegacyTenant && linkedLegacyTenant.address),
+      idProofType,
+      documentNumber: isOwnerAuthorized ? (rawDocNum || '—') : 'Restricted',
+      pgName: pickNonEmpty(tenant.pgName, pg && pg.name, linkedProperty && linkedProperty.name) || '—',
+      roomNumber: pickNonEmpty(tenant.roomNumber, room && room.roomNumber, linkedUnit && linkedUnit.unitNumber) || '—',
+      floor: pickNonEmpty(tenant.floor, room && room.floor) || '1st Floor',
+      bedNumber: pickNonEmpty(tenant.bedNumber, bed && bed.bedNumber) || '—',
+      sharingType: pickNonEmpty(tenant.sharingType, room && room.sharingType) || 'Single',
+      foodPreference: pickNonEmpty(tenant.foodPreference) || 'With Food',
+      applicableMonthlyRent: Number(tenant.applicableMonthlyRent ?? tenant.monthlyRent ?? (linkedLegacyTenant && linkedLegacyTenant.monthlyRent) ?? (bed && bed.monthlyRent) ?? 0),
+      electricityPlan: formatElectricityPlanSummary(tenant, pg, linkedLegacyTenant, linkedProperty),
+      advanceDueAmount: Number(tenant.advanceDueAmount ?? (linkedLegacyTenant && linkedLegacyTenant.advanceAmount) ?? tenant.applicableMonthlyRent ?? 0),
+      advancePaidAmount: Number(tenant.advancePaidAmount ?? 0),
+      advanceRemainingAmount: Number(tenant.advanceRemainingAmount ?? 0),
+      securityDepositAmount: Number(tenant.securityDepositAmount ?? (linkedLegacyTenant && linkedLegacyTenant.securityDeposit) ?? 0),
+      securityDepositPaidAmount: Number(tenant.securityDepositPaidAmount ?? 0),
+      securityDepositRemainingAmount: Number(tenant.securityDepositRemainingAmount ?? 0),
+      moveInDate: pickNonEmpty(tenant.moveInDate, tenant.allocationDate, linkedLegacyTenant && linkedLegacyTenant.moveInDate),
+      tenantAuthUid: tenant.tenantAuthUid || (linkedUser && (linkedUser.uid || linkedUser.id)) || null,
+      authLoginId: pickNonEmpty(tenant.authLoginId, tenant.mobileNumber, tenant.mobile, linkedUser && (linkedUser.phone || linkedUser.mobileNumber)),
+      authEmail: pickNonEmpty(tenant.authEmail, linkedUser && linkedUser.email),
+      isFirstLogin: liveIsFirstLogin,
+      accountLifecycleStatus,
+      hasTempCredentialVault: Boolean(
+        tenant.hasTempCredentialVault || pgState._demoTempCredVault[tenant.id]
+      ),
+      linkedUser,
+      linkedLegacyTenant,
+      pg,
+      room,
+      bed,
+      bills: allBills,
+      payments: allPayments,
+      outstandingDues,
+      totalBilled,
+      totalBillsPaid
+    };
+
+    return merged;
+  }
+
+  async function syncMissingPgTenantFields(pgTenantId) {
+    const idx = pgState.pgTenants.findIndex(t => t.id === pgTenantId);
+    if (idx === -1) throw new Error('PG Tenant not found.');
+    const existing = pgState.pgTenants[idx];
+    const hydrated = getHydratedPgTenantProfile(pgTenantId);
+    if (!hydrated) return existing;
+
+    const candidateKeys = [
+      'email', 'gender', 'occupation', 'emergencyContact', 'currentAddress',
+      'idProofType', 'documentNumber', 'floor', 'electricityPlan'
+    ];
+    const patch = {};
+    candidateKeys.forEach(k => {
+      const cur = existing[k];
+      const val = hydrated[k];
+      if ((cur === undefined || cur === null || String(cur).trim() === '' || cur === '—') &&
+          val !== undefined && val !== null && String(val).trim() !== '' && val !== '—' && val !== 'Restricted') {
+        patch[k] = val;
+      }
+    });
+    if (hydrated.linkedLegacyTenant && !existing.linkedTenantId) {
+      patch.linkedTenantId = hydrated.linkedLegacyTenant.id;
+    }
+    if (hydrated.tenantAuthUid && !existing.tenantAuthUid) {
+      patch.tenantAuthUid = hydrated.tenantAuthUid;
+    }
+    if (typeof hydrated.isFirstLogin === 'boolean' && hydrated.isFirstLogin !== existing.isFirstLogin) {
+      patch.isFirstLogin = hydrated.isFirstLogin;
+    }
+
+    if (Object.keys(patch).length === 0) return existing;
+    patch.updatedAt = new Date().toISOString();
+
+    const user = getAuthUser();
+    const fbDb = getDb();
+    if (user && !isDemo() && fbDb) {
+      await fbDb.collection('pg_tenants').doc(pgTenantId).update(patch);
+    }
+    pgState.pgTenants[idx] = { ...existing, ...patch };
+    notifyRender();
+    return pgState.pgTenants[idx];
+  }
+
+  function getFirebaseProjectId() {
+    if (typeof window !== 'undefined' && window.fbApp && window.fbApp.options && window.fbApp.options.projectId) {
+      return window.fbApp.options.projectId;
+    }
+    return 'rentora-31c64';
+  }
+
+  async function callPgCloudFunction(functionName, data = {}) {
+    if (typeof window !== 'undefined' && typeof window.__rentoraPgFunctionsOverride === 'function') {
+      return window.__rentoraPgFunctionsOverride(functionName, data);
+    }
+    const currentUser = (typeof window !== 'undefined' && window.fbAuth && window.fbAuth.currentUser) || getAuthUser();
+    if (!currentUser || typeof currentUser.getIdToken !== 'function') {
+      const err = new Error('Please sign in again to perform this secure operation.');
+      err.code = 'UNAUTHENTICATED';
+      throw err;
+    }
+    const idToken = await currentUser.getIdToken();
+    const projectId = getFirebaseProjectId();
+    const url = `https://us-central1-${projectId}.cloudfunctions.net/${functionName}`;
+
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ data })
+      });
+    } catch (netErr) {
+      const err = new Error(`Cloud Function "${functionName}" is unreachable. Deploy Firebase Functions to use this feature.`);
+      err.code = 'FUNCTIONS_UNAVAILABLE';
+      throw err;
+    }
+
+    if (res.status === 404 || res.status === 405) {
+      const err = new Error(`Cloud Function "${functionName}" is not deployed yet on Firebase project ${projectId}.`);
+      err.code = 'FUNCTIONS_UNAVAILABLE';
+      throw err;
+    }
+
+    let body = {};
+    try { body = await res.json(); } catch (_) {}
+    if (!res.ok || body.error) {
+      const errObj = body.error || {};
+      const err = new Error(errObj.message || `Cloud Function "${functionName}" failed (${res.status}).`);
+      err.code = errObj.status || 'FUNCTION_ERROR';
+      throw err;
+    }
+    return body.result !== undefined ? body.result : body;
+  }
+
+  async function revealPgTenantTempPassword(pgTenantId, callerOptions = {}) {
+    const profile = getHydratedPgTenantProfile(pgTenantId, callerOptions);
+    if (!profile) throw new Error('PG Tenant not found.');
+    if (!profile.tenantAuthUid) {
+      throw new Error('Tenant App login account has not been created yet.');
+    }
+
+    // Strict Security: Once first login is completed, never reveal any password
+    if (!profile.isFirstLogin) {
+      delete pgState._demoTempCredVault[pgTenantId];
+      return {
+        available: false,
+        reason: 'FIRST_LOGIN_COMPLETED',
+        isFirstLogin: false,
+        temporaryPassword: null,
+        message: 'Tenant has already set their personal password. Passwords are permanently masked for security.'
+      };
+    }
+
+    const user = getAuthUser();
+    const fbDb = getDb();
+    if (user && !isDemo() && fbDb) {
+      const result = await callPgCloudFunction('getPgTempCredential', { pgTenantId });
+      if (result && (result.reason === 'FIRST_LOGIN_COMPLETED' || result.reason === 'already_activated')) {
+        const tIdx = pgState.pgTenants.findIndex(t => t.id === pgTenantId);
+        if (tIdx !== -1) {
+          pgState.pgTenants[tIdx].isFirstLogin = false;
+          pgState.pgTenants[tIdx].hasTempCredentialVault = false;
+        }
+      }
+      return result;
+    }
+
+    // Demo / Offline verification path
+    const demoPass = pgState._demoTempCredVault[pgTenantId] || null;
+    if (!demoPass) {
+      return {
+        available: false,
+        reason: 'NO_TEMP_CREDENTIAL',
+        isFirstLogin: true,
+        temporaryPassword: null,
+        message: 'Temporary password is unavailable. Use Reset Password to generate a new temporary password.'
+      };
+    }
+    return {
+      available: true,
+      isFirstLogin: true,
+      temporaryPassword: demoPass,
+      authLoginId: profile.authLoginId || profile.mobileNumber
+    };
+  }
+
+  async function resetPgTenantPassword(pgTenantId, callerOptions = {}) {
+    const idx = pgState.pgTenants.findIndex(t => t.id === pgTenantId);
+    if (idx === -1) throw new Error('PG Tenant not found.');
+    const tenant = pgState.pgTenants[idx];
+
+    const currentUser = getAuthUser();
+    const callerOwnerId = callerOptions.ownerId || (currentUser ? currentUser.uid : null);
+    if (!isDemo() && callerOwnerId && tenant.ownerId && tenant.ownerId !== callerOwnerId) {
+      throw new Error('Unauthorized: Cannot reset password for another owner\'s tenant.');
+    }
+    if (!tenant.tenantAuthUid) {
+      throw new Error('Cannot reset password because no Tenant App account is linked to this tenant.');
+    }
+
+    const now = new Date().toISOString();
+    const fbDb = getDb();
+    if (currentUser && !isDemo() && fbDb) {
+      const result = await callPgCloudFunction('resetPgTenantPassword', { pgTenantId });
+      // Ensure local cache reflects First Login Pending immediately (zero password stored on pg_tenants!)
+      pgState.pgTenants[idx] = {
+        ...pgState.pgTenants[idx],
+        isFirstLogin: true,
+        hasTempCredentialVault: true,
+        passwordResetAt: result.passwordResetAt || now,
+        updatedAt: now
+      };
+      const uIdx = (pgState.linkedUsers || []).findIndex(u => u.uid === tenant.tenantAuthUid || u.id === tenant.tenantAuthUid);
+      if (uIdx !== -1) {
+        pgState.linkedUsers[uIdx] = { ...pgState.linkedUsers[uIdx], isFirstLogin: true, updatedAt: now };
+      }
+      notifyRender();
+      return result;
+    }
+
+    // Demo Mode: rotate temporary password into isolated vault (never store plaintext on pg_tenants/users)
+    const nextTempPassword = generateSecureTempPassword(8);
+    pgState._demoTempCredVault[pgTenantId] = nextTempPassword;
+    pgState.pgTenants[idx] = {
+      ...tenant,
+      isFirstLogin: true,
+      hasTempCredentialVault: true,
+      passwordResetAt: now,
+      updatedAt: now
+    };
+    const uIdx = (pgState.linkedUsers || []).findIndex(u => u.uid === tenant.tenantAuthUid || u.id === tenant.tenantAuthUid);
+    if (uIdx !== -1) {
+      pgState.linkedUsers[uIdx] = { ...pgState.linkedUsers[uIdx], isFirstLogin: true, updatedAt: now };
+    }
+    notifyRender();
+    return {
+      success: true,
+      pgTenantId,
+      tenantAuthUid: tenant.tenantAuthUid,
+      authLoginId: tenant.authLoginId || tenant.mobileNumber,
+      isFirstLogin: true,
+      temporaryPassword: nextTempPassword,
+      passwordResetAt: now
+    };
+  }
+
+  // Simulates tenant completing first-login personal password setup in Demo/Tests
+  function completePgTenantFirstLoginDemo(pgTenantId) {
+    const idx = pgState.pgTenants.findIndex(t => t.id === pgTenantId);
+    if (idx === -1) throw new Error('PG Tenant not found.');
+    const tenant = pgState.pgTenants[idx];
+    const now = new Date().toISOString();
+
+    delete pgState._demoTempCredVault[pgTenantId];
+    pgState.pgTenants[idx] = {
+      ...tenant,
+      isFirstLogin: false,
+      hasTempCredentialVault: false,
+      firstLoginCompletedAt: now,
+      updatedAt: now
+    };
+    const uIdx = (pgState.linkedUsers || []).findIndex(u => u.uid === tenant.tenantAuthUid || u.id === tenant.tenantAuthUid);
+    if (uIdx !== -1) {
+      pgState.linkedUsers[uIdx] = { ...pgState.linkedUsers[uIdx], isFirstLogin: false, updatedAt: now };
+    }
+    notifyRender();
+    return pgState.pgTenants[idx];
+  }
+
   function formatCompactINR(amount) {
     const n = Number(amount) || 0;
     if (n >= 100000) {
@@ -4436,9 +5228,18 @@
     createPgRoomWithBeds,
     updatePgRoomAndSyncBeds,
     deletePgRoom,
+    detectDuplicatePgRooms,
+    mergeDuplicatePgRooms,
     addPgBed,
     updatePgBed,
     deletePgBed,
+    formatElectricityPlanSummary,
+    getHydratedPgTenantProfile,
+    syncMissingPgTenantFields,
+    callPgCloudFunction,
+    revealPgTenantTempPassword,
+    resetPgTenantPassword,
+    completePgTenantFirstLoginDemo,
     resolveSharingConfig,
     computeSharingDistribution,
     savePgSettings,
