@@ -30,6 +30,8 @@
 
   <!-- Core Stylesheet -->
   <link rel="stylesheet" href="./assets/css/style.css">
+  <!-- PG Management Module Stylesheet (Phase 1) -->
+  <link rel="stylesheet" href="./pg/pg.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%234F46E5'><path d='M3 9.5L12 3l9 6.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1V9.5z'/></svg>">
 </head>
 <body>
@@ -883,6 +885,39 @@
               <input type="tel" id="authRegisterPhone" class="form-control" placeholder="+91 98765 43210">
             </div>
 
+            <div class="form-group">
+              <label class="form-label">Select Business Type *</label>
+              <div class="business-type-grid" id="authBusinessTypeGrid">
+                <label class="business-type-card selected" id="bizCardProperty" onclick="selectRegisterBusinessType('property')">
+                  <input type="radio" name="authBusinessType" value="property" checked>
+                  <div class="business-type-card-head">
+                    <div class="business-type-icon business-type-icon--property">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/></svg>
+                    </div>
+                    <span class="business-type-check">✓</span>
+                  </div>
+                  <div class="business-type-title">Property Owner</div>
+                  <div class="business-type-desc">Flats, houses, rooms, shops &amp; rental units.</div>
+                </label>
+
+                <label class="business-type-card" id="bizCardPg" onclick="selectRegisterBusinessType('pg')">
+                  <input type="radio" name="authBusinessType" value="pg">
+                  <div class="business-type-card-head">
+                    <div class="business-type-icon business-type-icon--pg">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>
+                    </div>
+                    <span class="business-type-check">✓</span>
+                  </div>
+                  <div class="business-type-title">PG Owner</div>
+                  <div class="business-type-desc">PG hostels, sharing rooms, beds &amp; residents.</div>
+                </label>
+              </div>
+              <label class="business-both-toggle">
+                <input type="checkbox" id="authRegisterBothBusinesses">
+                <span>I manage both Property &amp; PG businesses under this account</span>
+              </label>
+            </div>
+
             <button type="submit" id="authSignUpBtn" class="btn btn-emerald btn-lg" style="width: 100%; margin-top: 6px;">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
               Create Landlord Account
@@ -947,6 +982,18 @@
             </span>
           </div>
           <div id="authActionContainer"></div>
+        </div>
+
+        <!-- Business Switcher inside Property Management Sidebar -->
+        <div class="prop-switch-business-box" id="propSwitchBusinessBox">
+          <div class="prop-switch-business-label">Switch Business</div>
+          <div class="prop-switch-business-current">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/></svg>
+            <span>Property Management</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" style="width: 100%;" onclick="switchOwnerBusiness('pg')">
+            Switch to PG Management →
+          </button>
         </div>
 
         <ul class="portal-nav-menu">
@@ -1660,6 +1707,605 @@
         <span>More</span>
       </button>
     </nav>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- 3B. PG MANAGEMENT MODULE VIEW (PHASE 1 - ISOLATED)                     -->
+  <!-- ====================================================================== -->
+  <div id="pgDashboardView">
+    <div id="pgSidebarBackdrop" class="pg-sidebar-backdrop" onclick="togglePgSidebar(false)"></div>
+    <div class="pg-portal-shell">
+      <!-- PG Sidebar Navigation -->
+      <aside class="pg-sidebar" id="pgSidebar" aria-label="PG Management Navigation">
+        <div class="pg-sidebar-brand">
+          <div class="pg-brand-left">
+            <div class="pg-brand-logo-box">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1V9.5z"/></svg>
+            </div>
+            <div>
+              <div class="pg-brand-name">Rentora</div>
+              <div class="pg-brand-tagline">Rent Smart. Live Better.</div>
+            </div>
+          </div>
+          <button type="button" class="pg-sidebar-close-btn" onclick="togglePgSidebar(false)" aria-label="Close PG sidebar">&times;</button>
+        </div>
+
+        <ul class="pg-sidebar-nav">
+          <li>
+            <button type="button" class="pg-nav-btn" onclick="navigatePgRoute('dashboard')">
+              <span class="pg-nav-btn-left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/></svg>
+                Dashboard
+              </span>
+            </button>
+          </li>
+
+          <li>
+            <button type="button" class="pg-nav-btn" onclick="togglePgSwitchSubmenu()">
+              <span class="pg-nav-btn-left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+                Switch Business
+              </span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div class="pg-switch-business-submenu" id="pgSwitchBusinessSubmenu">
+              <button type="button" class="pg-switch-subitem" id="pgSwitchSubProperty" onclick="switchOwnerBusiness('property')">
+                <span>Property Management</span>
+                <span>→</span>
+              </button>
+              <button type="button" class="pg-switch-subitem active" id="pgSwitchSubPg" onclick="switchOwnerBusiness('pg')">
+                <span>PG Management</span>
+                <span>✓</span>
+              </button>
+            </div>
+          </li>
+
+          <li>
+            <button type="button" class="pg-nav-btn" onclick="switchOwnerBusiness('property')">
+              <span class="pg-nav-btn-left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/></svg>
+                Property Management
+              </span>
+            </button>
+          </li>
+
+          <li>
+            <button type="button" id="pgSidebarGroupBtn" class="pg-nav-btn pg-nav-group-active" onclick="togglePgGroupMenu()">
+              <span class="pg-nav-btn-left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>
+                PG Management
+              </span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"></polyline></svg>
+            </button>
+            <div class="pg-submenu-container" id="pgGroupSubmenu">
+              <button type="button" class="pg-submenu-item active" data-pg-route="dashboard" onclick="navigatePgRoute('dashboard')">
+                <span class="pg-submenu-dot"></span> PG Dashboard
+              </button>
+              <button type="button" class="pg-submenu-item" data-pg-route="add-property" onclick="navigatePgRoute('add-property')">
+                <span class="pg-submenu-dot"></span> Add PG Property
+              </button>
+              <button type="button" class="pg-submenu-item" data-pg-route="rooms" onclick="navigatePgRoute('rooms')">
+                <span class="pg-submenu-dot"></span> Rooms &amp; Beds
+              </button>
+              <button type="button" class="pg-submenu-item" data-pg-route="tenants" onclick="navigatePgRoute('tenants')">
+                <span class="pg-submenu-dot"></span> Tenants
+              </button>
+              <button type="button" class="pg-submenu-item" data-pg-route="bed-transfer" onclick="navigatePgRoute('bed-transfer')">
+                <span class="pg-submenu-dot"></span> Bed Transfer
+              </button>
+              <button type="button" class="pg-submenu-item" data-pg-route="billing" onclick="navigatePgRoute('billing')">
+                <span class="pg-submenu-dot"></span> Billing &amp; PDF
+              </button>
+              <button type="button" class="pg-submenu-item" data-pg-route="reports" onclick="navigatePgRoute('reports')">
+                <span class="pg-submenu-dot"></span> Reports
+              </button>
+              <button type="button" class="pg-submenu-item" data-pg-route="settings" onclick="navigatePgRoute('settings')">
+                <span class="pg-submenu-dot"></span> Settings
+              </button>
+            </div>
+          </li>
+        </ul>
+
+        <div class="pg-sidebar-footer">
+          <button type="button" class="pg-nav-btn" data-pg-route="profile" onclick="navigatePgRoute('profile')">
+            <span class="pg-nav-btn-left">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              Profile
+            </span>
+          </button>
+          <button type="button" class="pg-nav-btn" data-pg-route="support" onclick="navigatePgRoute('support')">
+            <span class="pg-nav-btn-left">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              Help &amp; Support
+            </span>
+          </button>
+          <button type="button" class="pg-nav-btn pg-nav-logout" onclick="handleSignOut()">
+            <span class="pg-nav-btn-left">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              Logout
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- PG Main Workspace -->
+      <main class="pg-main">
+        <!-- Mobile Header Bar -->
+        <div class="pg-mobile-bar">
+          <button type="button" class="pg-mobile-menu-btn" onclick="togglePgSidebar(true)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            <span id="pgMobileActiveRoute">PG Dashboard</span>
+          </button>
+          <button type="button" class="pg-btn pg-btn-primary" style="padding:7px 12px;font-size:0.78rem;" onclick="navigatePgRoute('add-property')">+ Add PG</button>
+        </div>
+
+        <!-- Top Header Bar -->
+        <header class="pg-topbar">
+          <div class="pg-owner-greeting">
+            <div class="pg-owner-avatar" id="pgHeaderOwnerAvatar">PG</div>
+            <div>
+              <div class="pg-welcome-sub">Welcome back,</div>
+              <div class="pg-welcome-name-row">
+                <span class="pg-welcome-name" id="pgHeaderOwnerName">PG Owner</span>
+                <button type="button" class="pg-role-pill" id="pgHeaderRolePill" onclick="navigatePgRoute('profile')">PG Owner ▾</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pg-topbar-right">
+            <div class="pg-business-switcher-wrap" id="pgBusinessSwitcherWrap">
+              <button type="button" class="pg-business-switcher-btn" onclick="togglePgHeaderDropdown()">
+                <div class="pg-dropdown-icon pg-dropdown-icon--pg">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>
+                </div>
+                <div class="pg-switcher-meta">
+                  <span class="pg-switcher-caption">Current Business:</span>
+                  <span class="pg-switcher-current">
+                    <span id="pgHeaderCurrentBusinessName">PG Management</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </span>
+                </div>
+              </button>
+              <div class="pg-business-dropdown" id="pgHeaderBusinessDropdown"></div>
+            </div>
+
+            <button type="button" class="pg-topbar-icon-btn" title="Notifications" onclick="showRentoraToast('PG notifications are up to date.', 'info')">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            </button>
+            <button type="button" class="pg-topbar-icon-btn" title="Logout" onclick="handleSignOut()">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- PANEL 1: PG DASHBOARD -->
+        <section id="pg-panel-dashboard" class="pg-panel active">
+          <div id="pgHeroBannerContainer"></div>
+
+          <!-- 5 Summary Statistics Cards -->
+          <div class="pg-stats-grid">
+            <div class="pg-kpi-card pg-kpi-indigo">
+              <div class="pg-kpi-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/></svg>
+              </div>
+              <div>
+                <div class="pg-kpi-value" id="pgStatTotalRooms">0</div>
+                <div class="pg-kpi-label">Total Rooms</div>
+              </div>
+            </div>
+
+            <div class="pg-kpi-card pg-kpi-green">
+              <div class="pg-kpi-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>
+              </div>
+              <div>
+                <div class="pg-kpi-value" id="pgStatTotalBeds">0</div>
+                <div class="pg-kpi-label">Total Beds</div>
+              </div>
+            </div>
+
+            <div class="pg-kpi-card pg-kpi-blue">
+              <div class="pg-kpi-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              </div>
+              <div>
+                <div class="pg-kpi-value" id="pgStatOccupiedBeds">0</div>
+                <div class="pg-kpi-label">Occupied Beds</div>
+              </div>
+            </div>
+
+            <div class="pg-kpi-card pg-kpi-orange">
+              <div class="pg-kpi-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 6v14"/><path d="M2 10h20v10"/><path d="M2 17h20"/></svg>
+              </div>
+              <div>
+                <div class="pg-kpi-value" id="pgStatVacantBeds">0</div>
+                <div class="pg-kpi-label">Vacant Beds</div>
+              </div>
+            </div>
+
+            <div class="pg-kpi-card pg-kpi-purple">
+              <div class="pg-kpi-icon">
+                <span style="font-size:1.35rem;font-weight:800;">₹</span>
+              </div>
+              <div>
+                <div class="pg-kpi-value" id="pgStatExpectedIncome">₹0</div>
+                <div class="pg-kpi-label">Expected Monthly Income</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Phase 3 Financial & Tenant KPIs (Security Deposits strictly separate from Rent) -->
+          <div class="pg-stats-finance-row">
+            <div class="pg-finance-pill-card">
+              <div>
+                <div class="pg-finance-pill-label">Total Active Tenants</div>
+                <div class="pg-finance-pill-value" id="pgStatTotalTenants">0</div>
+              </div>
+              <span class="pg-status-badge pg-badge-indigo">Allocated</span>
+            </div>
+            <div class="pg-finance-pill-card">
+              <div>
+                <div class="pg-finance-pill-label">Advance Rent Received</div>
+                <div class="pg-finance-pill-value pg-val-green" id="pgStatAdvanceReceived">₹0</div>
+              </div>
+              <span class="pg-status-badge pg-badge-paid">Rent Ledger</span>
+            </div>
+            <div class="pg-finance-pill-card">
+              <div>
+                <div class="pg-finance-pill-label">Outstanding Advance Rent</div>
+                <div class="pg-finance-pill-value pg-val-orange" id="pgStatOutstandingAdvance">₹0</div>
+              </div>
+              <span class="pg-status-badge pg-badge-pending">Due</span>
+            </div>
+            <div class="pg-finance-pill-card">
+              <div>
+                <div class="pg-finance-pill-label">Security Deposits Held</div>
+                <div class="pg-finance-pill-value pg-val-purple" id="pgStatDepositsHeld">₹0</div>
+              </div>
+              <span class="pg-status-badge pg-badge-purple">Separate Escrow</span>
+            </div>
+          </div>
+
+          <!-- Middle Grid: Room Overview + PG Summary Donut -->
+          <div class="pg-mid-grid">
+            <div class="pg-card">
+              <div class="pg-card-header">
+                <div class="pg-card-title">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/></svg>
+                  Room Overview
+                </div>
+                <button type="button" class="pg-link-btn" onclick="navigatePgRoute('rooms')">View All →</button>
+              </div>
+              <div class="pg-table-wrap">
+                <table class="pg-table">
+                  <thead>
+                    <tr>
+                      <th>Room No.</th>
+                      <th>Sharing Type</th>
+                      <th>Total Beds</th>
+                      <th>Occupied</th>
+                      <th>Vacant</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="pgRoomOverviewBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="pg-card">
+              <div class="pg-card-header">
+                <div class="pg-card-title">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                  PG Summary
+                </div>
+              </div>
+              <div class="pg-summary-body">
+                <div class="pg-donut-wrap">
+                  <svg width="164" height="164" viewBox="0 0 160 160" style="transform: rotate(-90deg);">
+                    <circle cx="80" cy="80" r="58" fill="none" stroke="#EEF2F6" stroke-width="20"></circle>
+                    <circle id="pgDonutOccupiedArc" cx="80" cy="80" r="58" fill="none" stroke="#10B981" stroke-width="20" stroke-dasharray="0 365" stroke-linecap="butt"></circle>
+                    <circle id="pgDonutVacantArc" cx="80" cy="80" r="58" fill="none" stroke="#F59E0B" stroke-width="20" stroke-dasharray="0 365" stroke-linecap="butt"></circle>
+                  </svg>
+                  <div class="pg-donut-center">
+                    <div class="pg-donut-percent" id="pgDonutPercent">0%</div>
+                    <div class="pg-donut-sub">Occupied</div>
+                  </div>
+                </div>
+                <div class="pg-legend-list">
+                  <div class="pg-legend-item">
+                    <span class="pg-legend-dot pg-legend-dot--occupied"></span>
+                    <div>
+                      <div class="pg-legend-title">Occupied</div>
+                      <div class="pg-legend-sub" id="pgLegendOccupiedCount">(0 Beds)</div>
+                    </div>
+                  </div>
+                  <div class="pg-legend-item">
+                    <span class="pg-legend-dot pg-legend-dot--vacant"></span>
+                    <div>
+                      <div class="pg-legend-title">Vacant</div>
+                      <div class="pg-legend-sub" id="pgLegendVacantCount">(0 Beds)</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="pg-sharing-dist-box" id="pgSharingDistContainer"></div>
+            </div>
+          </div>
+
+          <!-- Bottom Grid: Recent Tenants + Quick Actions -->
+          <div class="pg-bottom-grid">
+            <div class="pg-card">
+              <div class="pg-card-header">
+                <div class="pg-card-title">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+                  Recent Tenants
+                </div>
+                <button type="button" class="pg-link-btn" onclick="navigatePgRoute('tenants')">View All →</button>
+              </div>
+              <div id="pgRecentTenantsList" class="pg-tenant-list"></div>
+            </div>
+
+            <div class="pg-card">
+              <div class="pg-card-header">
+                <div class="pg-card-title">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  Quick Actions
+                </div>
+              </div>
+              <div class="pg-quick-actions-grid">
+                <button type="button" class="pg-quick-tile" onclick="openPgTenantRegistrationFlow()">
+                  <span class="pg-quick-icon pg-quick-indigo">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+                  </span>
+                  <span>Add New Tenant</span>
+                </button>
+                <button type="button" class="pg-quick-tile" onclick="navigatePgRoute('bed-transfer')">
+                  <span class="pg-quick-icon pg-quick-purple">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                  </span>
+                  <span>Transfer Bed</span>
+                </button>
+                <button type="button" class="pg-quick-tile" onclick="openPgGenerateBillModal()">
+                  <span class="pg-quick-icon pg-quick-blue">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                  </span>
+                  <span>Generate Bill</span>
+                </button>
+                <button type="button" class="pg-quick-tile" onclick="navigatePgRoute('reports')">
+                  <span class="pg-quick-icon pg-quick-orange">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                  </span>
+                  <span>View Reports</span>
+                </button>
+                <button type="button" class="pg-quick-tile" onclick="navigatePgRoute('settings')">
+                  <span class="pg-quick-icon pg-quick-indigo">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.63.26 1.04.88 1.04 1.56V11a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  </span>
+                  <span>Manage Settings</span>
+                </button>
+                <button type="button" class="pg-quick-tile" onclick="RentoraPGBillingPDF.downloadPgSummaryPdf()">
+                  <span class="pg-quick-icon pg-quick-blue">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  </span>
+                  <span>Download PDF</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Phase 5 Business Insights (Collection Trend, Occupancy, Food/Sharing & Top Outstanding) -->
+          <div id="pgDashboardBusinessInsights"></div>
+        </section>
+
+        <!-- PANEL 2: ADD & MANAGE MULTIPLE PG PROPERTIES -->
+        <section id="pg-panel-add-property" class="pg-panel">
+          <div class="pg-form-card">
+            <h2 style="font-family:var(--font-heading);font-size:1.25rem;font-weight:800;margin-bottom:4px;">Add New PG Property</h2>
+            <p style="font-size:0.86rem;color:#64748B;margin-bottom:18px;">Create and manage multiple independent PG properties (e.g., Shree Krishna PG, Ram PG, Sai PG) under your owner account.</p>
+
+            <form id="formAddPgProperty" onsubmit="handleAddPgPropertySubmit(event)">
+              <div class="input-row" style="margin-bottom:14px;">
+                <div>
+                  <label class="pg-form-label" for="pgInputName">PG Name *</label>
+                  <input type="text" id="pgInputName" class="pg-form-control" placeholder="e.g. Shree Krishna PG" required>
+                </div>
+                <div>
+                  <label class="pg-form-label" for="pgInputType">PG Type *</label>
+                  <select id="pgInputType" class="pg-form-control" required>
+                    <option value="Boys">Boys PG</option>
+                    <option value="Girls">Girls PG</option>
+                    <option value="Co-living" selected>Co-living PG</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style="margin-bottom:14px;">
+                <label class="pg-form-label" for="pgInputAddress">Complete Address *</label>
+                <input type="text" id="pgInputAddress" class="pg-form-control" placeholder="Building/Plot No., Street, Sector, City, PIN" required>
+              </div>
+
+              <div class="input-row" style="margin-bottom:18px;">
+                <div>
+                  <label class="pg-form-label" for="pgInputFloors">Number of Floors *</label>
+                  <input type="number" id="pgInputFloors" class="pg-form-control" value="3" min="1" required>
+                </div>
+                <div>
+                  <label class="pg-form-label" for="pgInputRooms">Number of Rooms *</label>
+                  <input type="number" id="pgInputRooms" class="pg-form-control" value="12" min="1" required>
+                </div>
+              </div>
+
+              <div style="margin-bottom:18px;">
+                <label class="pg-form-label" for="pgInputFood">Food Availability <span style="color:#EF4444;">*</span></label>
+                <select id="pgInputFood" class="pg-form-control" onchange="renderPgSharingConfigEditor('add')" required>
+                  <option value="With Food">With Food Only</option>
+                  <option value="Without Food">Without Food Only</option>
+                  <option value="Both" selected>Both (Tenant Chooses With Food / Without Food)</option>
+                </select>
+              </div>
+
+              <div class="pg-food-rent-box" style="margin-bottom:18px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                  <div>
+                    <div style="font-weight:800;font-size:0.95rem;color:#0F172A;">Food &amp; Rent Configuration <span style="color:#EF4444;">*</span></div>
+                    <div style="font-size:0.78rem;color:#64748B;">Define owner rates per sharing tier (Single, Double, Triple, 4 Sharing, 5 Sharing, or unlimited Custom tiers).</div>
+                  </div>
+                  <button type="button" class="pg-btn pg-btn-secondary" style="padding:6px 12px;font-size:0.8rem;" onclick="addPgSharingConfigRow('add')">+ Add Custom Sharing</button>
+                </div>
+                <div id="pgAddSharingConfigEditor"></div>
+              </div>
+
+              <div style="display:flex;justify-content:flex-end;gap:10px;">
+                <button type="button" class="pg-btn pg-btn-secondary" onclick="navigatePgRoute('dashboard')">Back to Dashboard</button>
+                <button type="submit" id="pgAddSubmitBtn" class="pg-btn pg-btn-primary">+ Create PG Property</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="pg-card">
+            <div class="pg-card-header">
+              <div class="pg-card-title">Your PG Properties</div>
+            </div>
+            <div id="pgPropertiesListGrid" class="pg-properties-grid"></div>
+          </div>
+        </section>
+
+        <!-- PANEL 3: COMPLETE ROOM & BED MANAGEMENT (PHASE 2) -->
+        <section id="pg-panel-rooms" class="pg-panel">
+          <div id="pgRoomsWorkspace"></div>
+        </section>
+
+        <!-- PANEL 4: PG TENANTS & ONBOARDING (PHASE 3) -->
+        <section id="pg-panel-tenants" class="pg-panel">
+          <div id="pgTenantsWorkspace"></div>
+        </section>
+
+        <!-- PANEL 5: BED TRANSFER & FINANCIAL SETTLEMENT (PHASE 6) -->
+        <section id="pg-panel-bed-transfer" class="pg-panel">
+          <div id="pgBedTransferWorkspace"></div>
+        </section>
+
+        <!-- PANEL 6: PG BILLING & PAYMENT COLLECTION (PHASE 4) -->
+        <section id="pg-panel-billing" class="pg-panel">
+          <div id="pgBillingWorkspace"></div>
+        </section>
+
+        <!-- PANEL 7: PG REPORTS & ANALYTICS (PHASE 5) -->
+        <section id="pg-panel-reports" class="pg-panel">
+          <div id="pgReportsWorkspace"></div>
+        </section>
+
+        <!-- PANEL 8: PG SETTINGS -->
+        <section id="pg-panel-settings" class="pg-panel">
+          <div class="pg-form-card">
+            <h2 style="font-family:var(--font-heading);font-size:1.25rem;font-weight:800;margin-bottom:4px;">PG Business Settings</h2>
+            <p style="font-size:0.86rem;color:#64748B;margin-bottom:18px;">Saved separately in <code>pg_settings</code> without affecting your Property Management configuration.</p>
+
+            <form id="formPgSettings" onsubmit="handleSavePgSettings(event)">
+              <div class="input-row" style="margin-bottom:14px;">
+                <div>
+                  <label class="pg-form-label" for="pgSettingsBusinessName">PG Group / Business Name</label>
+                  <input type="text" id="pgSettingsBusinessName" class="pg-form-control" placeholder="e.g. Shree Krishna PG Group">
+                </div>
+                <div>
+                  <label class="pg-form-label" for="pgSettingsPhone">Contact Phone</label>
+                  <input type="tel" id="pgSettingsPhone" class="pg-form-control" placeholder="+91 98765 43210">
+                </div>
+              </div>
+              <div class="input-row" style="margin-bottom:14px;">
+                <div>
+                  <label class="pg-form-label" for="pgSettingsUpiId">PG UPI ID (VPA)</label>
+                  <input type="text" id="pgSettingsUpiId" class="pg-form-control" placeholder="e.g. pg@upi">
+                </div>
+                <div>
+                  <label class="pg-form-label" for="pgSettingsNoticeDays">Default Notice Period (Days)</label>
+                  <input type="number" id="pgSettingsNoticeDays" class="pg-form-control" value="30" min="0">
+                </div>
+              </div>
+              <div style="margin-bottom:14px;">
+                <label class="pg-form-label" for="pgSettingsAddress">Registered PG Office Address</label>
+                <input type="text" id="pgSettingsAddress" class="pg-form-control" placeholder="Office or main PG address">
+              </div>
+              <div style="margin-bottom:18px;">
+                <label class="pg-form-label" for="pgSettingsInstructions">PG Rent Payment Instructions</label>
+                <textarea id="pgSettingsInstructions" class="pg-form-control" rows="2"></textarea>
+              </div>
+              <button type="submit" id="pgSaveSettingsBtn" class="pg-btn pg-btn-primary">Save PG Settings</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- PANEL 9: OWNER PROFILE & BUSINESS PREFERENCES -->
+        <section id="pg-panel-profile" class="pg-panel">
+          <div class="pg-form-card">
+            <h2 style="font-family:var(--font-heading);font-size:1.25rem;font-weight:800;margin-bottom:4px;">Owner Profile &amp; Business Configuration</h2>
+            <p style="font-size:0.86rem;color:#64748B;margin-bottom:18px;">Manage both Property Management and PG Management under your single Gmail / Owner account.</p>
+
+            <form id="formPgProfile" onsubmit="handleSavePgProfile(event)">
+              <div class="input-row" style="margin-bottom:14px;">
+                <div>
+                  <label class="pg-form-label" for="pgProfileName">Owner Full Name *</label>
+                  <input type="text" id="pgProfileName" class="pg-form-control" required>
+                </div>
+                <div>
+                  <label class="pg-form-label" for="pgProfileEmail">Account Email (Read-Only)</label>
+                  <input type="email" id="pgProfileEmail" class="pg-form-control" readonly style="background:#F8FAFC;color:#64748B;">
+                </div>
+              </div>
+
+              <div style="margin-bottom:14px;">
+                <label class="pg-form-label">Active Businesses Under This Account</label>
+                <div style="display:flex;gap:16px;flex-wrap:wrap;padding:12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
+                  <label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;font-weight:600;cursor:pointer;">
+                    <input type="checkbox" id="pgProfileBizProperty"> Property Management
+                  </label>
+                  <label style="display:flex;align-items:center;gap:8px;font-size:0.88rem;font-weight:600;cursor:pointer;">
+                    <input type="checkbox" id="pgProfileBizPg"> PG Management
+                  </label>
+                </div>
+              </div>
+
+              <div style="margin-bottom:18px;">
+                <label class="pg-form-label" for="pgProfileDefaultBusiness">Default Dashboard After Login</label>
+                <select id="pgProfileDefaultBusiness" class="pg-form-control">
+                  <option value="pg">PG Management Dashboard</option>
+                  <option value="property">Property Management Dashboard</option>
+                </select>
+              </div>
+
+              <button type="submit" class="pg-btn pg-btn-primary">Save Profile &amp; Preferences</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- PANEL 10: HELP & SUPPORT -->
+        <section id="pg-panel-support" class="pg-panel">
+          <div class="pg-card">
+            <h2 style="font-family:var(--font-heading);font-size:1.25rem;font-weight:800;margin-bottom:8px;">Help &amp; Support</h2>
+            <p style="font-size:0.9rem;color:#64748B;margin-bottom:18px;">Quick guide to Rentora PG Management (Phase 1).</p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;">
+              <div style="padding:16px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;">
+                <strong style="display:block;margin-bottom:6px;color:#0F172A;">1. Multiple PG Properties</strong>
+                <span style="font-size:0.84rem;color:#64748B;">Add multiple PGs via "Add PG Property" and switch between them anytime using the top-right "Current Business" selector.</span>
+              </div>
+              <div style="padding:16px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;">
+                <strong style="display:block;margin-bottom:6px;color:#0F172A;">2. Switching Businesses</strong>
+                <span style="font-size:0.84rem;color:#64748B;">If you own both rental properties and PGs, use "Switch Business" in the sidebar or header dropdown to move between modules seamlessly.</span>
+              </div>
+              <div style="padding:16px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;">
+                <strong style="display:block;margin-bottom:6px;color:#0F172A;">3. Phase 2 Roadmap</strong>
+                <span style="font-size:0.84rem;color:#64748B;">Detailed Room &amp; Bed editing, PG Tenant onboarding, Bed Transfer, and automated PG monthly billing will arrive in subsequent phases.</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Phase 5 Business Insights (Collection Trend, Occupancy, Food/Sharing & Top Outstanding) -->
+          <div id="pgDashboardBusinessInsights"></div>
+        </section>
+      </main>
+    </div>
   </div>
 
   <!-- ====================================================================== -->
@@ -3063,8 +3709,662 @@
     </div>
   </div>
 
+  <!-- FIRST-TIME GOOGLE SIGN-IN BUSINESS TYPE SELECTION MODAL -->
+  <div id="modalSelectBusinessType" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Choose Your Business Type</div>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:0.9rem;color:var(--text-secondary);">
+          Welcome to Rentora! Select your primary business to open the right dashboard. You can enable both anytime under the same account.
+        </p>
+        <div class="business-type-grid">
+          <label class="business-type-card selected" id="googleBizCardProperty" onclick="selectGoogleBusinessType('property')">
+            <input type="radio" name="googleBusinessType" value="property" checked>
+            <div class="business-type-card-head">
+              <div class="business-type-icon business-type-icon--property">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/></svg>
+              </div>
+              <span class="business-type-check">✓</span>
+            </div>
+            <div class="business-type-title">Property Owner</div>
+            <div class="business-type-desc">Flats, houses, rooms, shops &amp; commercial units.</div>
+          </label>
+          <label class="business-type-card" id="googleBizCardPg" onclick="selectGoogleBusinessType('pg')">
+            <input type="radio" name="googleBusinessType" value="pg">
+            <div class="business-type-card-head">
+              <div class="business-type-icon business-type-icon--pg">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>
+              </div>
+              <span class="business-type-check">✓</span>
+            </div>
+            <div class="business-type-title">PG Owner</div>
+            <div class="business-type-desc">PG hostels, sharing rooms, beds &amp; paying guests.</div>
+          </label>
+        </div>
+        <label class="business-both-toggle">
+          <input type="checkbox" id="googleRegisterBothBusinesses">
+          <span>I manage both Property &amp; PG businesses</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="confirmGoogleBusinessBtn" class="btn btn-primary" onclick="confirmFirstTimeBusinessType()">Continue to Dashboard →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PG PROPERTY VIEW DETAILS MODAL -->
+  <div id="modalViewPgProperty" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">PG Property Details</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalViewPgProperty')">&times;</button>
+      </div>
+      <div class="modal-body" id="modalPgPropertyBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalViewPgProperty')">Close</button>
+        <button type="button" id="modalPgPropertyEditTrigger" class="btn btn-primary btn-sm">Edit PG Property</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PG PROPERTY EDIT MODAL -->
+  <div id="modalEditPgProperty" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Edit PG Property</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalEditPgProperty')">&times;</button>
+      </div>
+      <form id="formEditPgProperty" onsubmit="handleEditPgPropertySubmit(event)">
+        <input type="hidden" id="editPgId">
+        <div class="modal-body">
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="editPgName">PG Name *</label>
+              <input type="text" id="editPgName" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="editPgType">PG Type *</label>
+              <select id="editPgType" class="form-control" required>
+                <option value="Boys">Boys</option>
+                <option value="Girls">Girls</option>
+                <option value="Co-living">Co-living</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="editPgAddress">Complete Address *</label>
+            <input type="text" id="editPgAddress" class="form-control" required>
+          </div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="editPgFloors">Number of Floors *</label>
+              <input type="number" id="editPgFloors" class="form-control" min="1" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="editPgRooms">Number of Rooms *</label>
+              <input type="number" id="editPgRooms" class="form-control" min="1" required>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="editPgFood">Food Availability <span style="color:#EF4444;">*</span></label>
+            <select id="editPgFood" class="form-control" onchange="renderPgSharingConfigEditor('edit')" required>
+              <option value="With Food">With Food Only</option>
+              <option value="Without Food">Without Food Only</option>
+              <option value="Both">Both (Tenant Chooses With Food / Without Food)</option>
+            </select>
+          </div>
+          <div class="pg-food-rent-box" style="margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+              <div>
+                <div style="font-weight:800;font-size:0.92rem;color:#0F172A;">Food &amp; Rent Configuration</div>
+                <div style="font-size:0.76rem;color:#64748B;">Historical tenant rents &amp; advances stay untouched when rates are updated.</div>
+              </div>
+              <button type="button" class="pg-btn pg-btn-secondary" style="padding:5px 10px;font-size:0.78rem;" onclick="addPgSharingConfigRow('edit')">+ Add Custom Sharing</button>
+            </div>
+            <div id="pgEditSharingConfigEditor"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalEditPgProperty')">Cancel</button>
+          <button type="submit" id="editPgSubmitBtn" class="btn btn-primary btn-sm">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PG ROOM OVERVIEW SUMMARY MODAL -->
+  <div id="modalPgRoomOverview" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Room Overview Details</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgRoomOverview')">&times;</button>
+      </div>
+      <div class="modal-body" id="modalPgRoomOverviewBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgRoomOverview')">Close</button>
+        <button type="button" id="modalPgRoomManageBtn" class="btn btn-primary btn-sm">Manage Beds →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHASE 2: ADD PG ROOM MODAL -->
+  <div id="modalPgAddRoom" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Add New PG Room</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgAddRoom')">&times;</button>
+      </div>
+      <form id="formPgAddRoom" onsubmit="handlePgAddRoomSubmit(event)">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label">Active PG Property</label>
+            <div id="pgAddRoomPgLabel" style="font-weight:700;color:var(--primary);">PG Property</div>
+          </div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="pgAddRoomNumber">Room Number *</label>
+              <input type="text" id="pgAddRoomNumber" class="form-control" placeholder="e.g. 101, 204, G-01" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgAddRoomFloor">Floor *</label>
+              <input type="text" id="pgAddRoomFloor" class="form-control" list="pgFloorSuggestions" placeholder="e.g. 1st Floor" required>
+              <datalist id="pgFloorSuggestions"></datalist>
+            </div>
+          </div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="pgAddRoomSharing">Sharing Type *</label>
+              <select id="pgAddRoomSharing" class="form-control" onchange="handlePgRoomSharingChange('add', this.value)" required>
+                <option value="Single">Single Sharing (1 Bed)</option>
+                <option value="Double" selected>Double Sharing (2 Beds)</option>
+                <option value="Triple">Triple Sharing (3 Beds)</option>
+                <option value="Custom">Custom Sharing (Define Bed Count)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgAddRoomCustomBeds">Total Beds *</label>
+              <input type="number" id="pgAddRoomCustomBeds" class="form-control" value="2" min="1" readonly required>
+            </div>
+          </div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="pgAddRoomBedRent">Default Monthly Rent Per Bed (₹) *</label>
+              <input type="number" id="pgAddRoomBedRent" class="form-control" value="6500" min="0" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgAddRoomStatus">Room Status *</label>
+              <select id="pgAddRoomStatus" class="form-control" required>
+                <option value="active" selected>Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+          <div id="pgAddRoomErrorBox" class="auth-alert-box auth-alert-error" style="display:none;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgAddRoom')">Cancel</button>
+          <button type="submit" id="pgAddRoomSubmitBtn" class="btn btn-primary btn-sm">+ Create Room &amp; Beds</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PHASE 2: EDIT PG ROOM MODAL -->
+  <div id="modalPgEditRoom" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Edit Room &amp; Sharing Configuration</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgEditRoom')">&times;</button>
+      </div>
+      <form id="formPgEditRoom" onsubmit="handlePgEditRoomSubmit(event)">
+        <input type="hidden" id="pgEditRoomId">
+        <div class="modal-body">
+          <div id="pgEditRoomOccupancyInfo" class="info-banner-box" style="margin-top:0;"></div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditRoomNumber">Room Number *</label>
+              <input type="text" id="pgEditRoomNumber" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditRoomFloor">Floor *</label>
+              <input type="text" id="pgEditRoomFloor" class="form-control" list="pgFloorSuggestions" required>
+            </div>
+          </div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditRoomSharing">Sharing Type *</label>
+              <select id="pgEditRoomSharing" class="form-control" onchange="handlePgRoomSharingChange('edit', this.value)" required>
+                <option value="Single">Single Sharing (1 Bed)</option>
+                <option value="Double">Double Sharing (2 Beds)</option>
+                <option value="Triple">Triple Sharing (3 Beds)</option>
+                <option value="Custom">Custom Sharing (Define Bed Count)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditRoomCustomBeds">Total Beds *</label>
+              <input type="number" id="pgEditRoomCustomBeds" class="form-control" min="1" required>
+            </div>
+          </div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditRoomBedRent">Default Monthly Rent Per Bed (₹) *</label>
+              <input type="number" id="pgEditRoomBedRent" class="form-control" min="0" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditRoomStatus">Room Status *</label>
+              <select id="pgEditRoomStatus" class="form-control" required>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+          <div id="pgEditRoomErrorBox" class="auth-alert-box auth-alert-error" style="display:none;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgEditRoom')">Cancel</button>
+          <button type="submit" id="pgEditRoomSubmitBtn" class="btn btn-primary btn-sm">Save Room Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PHASE 2: ADD BED MODAL -->
+  <div id="modalPgAddBed" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Add Bed to Room</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgAddBed')">&times;</button>
+      </div>
+      <form id="formPgAddBed" onsubmit="handlePgAddBedSubmit(event)">
+        <input type="hidden" id="pgAddBedRoomId">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label">Room</label>
+            <div id="pgAddBedRoomLabel" style="font-weight:700;color:var(--primary);">Room</div>
+          </div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="pgAddBedNumber">Bed Number *</label>
+              <input type="text" id="pgAddBedNumber" class="form-control" placeholder="e.g. Bed 4" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgAddBedRent">Monthly Rent (₹) *</label>
+              <input type="number" id="pgAddBedRent" class="form-control" min="0" required>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pgAddBedStatus">Initial Status</label>
+            <select id="pgAddBedStatus" class="form-control">
+              <option value="vacant" selected>Vacant</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </div>
+          <div id="pgAddBedErrorBox" class="auth-alert-box auth-alert-error" style="display:none;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgAddBed')">Cancel</button>
+          <button type="submit" id="pgAddBedSubmitBtn" class="btn btn-primary btn-sm">+ Add Bed</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PHASE 2: EDIT BED MODAL -->
+  <div id="modalPgEditBed" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Edit Bed Details</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgEditBed')">&times;</button>
+      </div>
+      <form id="formPgEditBed" onsubmit="handlePgEditBedSubmit(event)">
+        <input type="hidden" id="pgEditBedId">
+        <div class="modal-body">
+          <div id="pgEditBedOccupiedNotice" class="info-banner-box" style="margin-top:0;display:none;"></div>
+          <div class="input-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditBedNumber">Bed Number *</label>
+              <input type="text" id="pgEditBedNumber" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditBedRent">Monthly Rent (₹) *</label>
+              <input type="number" id="pgEditBedRent" class="form-control" min="0" required>
+            </div>
+          </div>
+          <div class="form-group" id="pgEditBedStatusGroup">
+            <label class="form-label" for="pgEditBedStatus">Occupancy Status</label>
+            <select id="pgEditBedStatus" class="form-control">
+              <option value="vacant">Vacant</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </div>
+          <div id="pgEditBedErrorBox" class="auth-alert-box auth-alert-error" style="display:none;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgEditBed')">Cancel</button>
+          <button type="submit" id="pgEditBedSubmitBtn" class="btn btn-primary btn-sm">Save Bed Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PHASE 2: BED DETAILS VIEW MODAL -->
+  <div id="modalPgBedDetails" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Bed Details</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgBedDetails')">&times;</button>
+      </div>
+      <div class="modal-body" id="modalPgBedDetailsBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgBedDetails')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHASE 3: EDIT PG TENANT MODAL -->
+  <div id="modalPgEditTenant" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Edit PG Tenant Details</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgEditTenant')">&times;</button>
+      </div>
+      <form id="pgEditTenantForm" onsubmit="handlePgEditTenantSubmit(event)">
+        <div class="modal-body">
+          <input type="hidden" id="pgEditTenantId">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantName">Full Name <span style="color:#EF4444;">*</span></label>
+              <input type="text" class="form-control" id="pgEditTenantName" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantMobile">Mobile Number <span style="color:#EF4444;">*</span></label>
+              <input type="tel" class="form-control" id="pgEditTenantMobile" maxlength="14" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantEmail">Gmail / Email <span style="color:#EF4444;">*</span></label>
+              <input type="email" class="form-control" id="pgEditTenantEmail" placeholder="name@gmail.com" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantGender">Gender <span style="color:#EF4444;">*</span></label>
+              <select class="form-control" id="pgEditTenantGender" required>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantOccupation">Occupation <span style="color:#EF4444;">*</span></label>
+              <input type="text" class="form-control" id="pgEditTenantOccupation" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantFamilyMembers">Total Family Members</label>
+              <input type="number" class="form-control" id="pgEditTenantFamilyMembers" min="1" step="1">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantEmergency">Emergency Contact <span style="color:#EF4444;">*</span></label>
+              <input type="text" class="form-control" id="pgEditTenantEmergency" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantMoveIn">Move-in Date <span style="color:#EF4444;">*</span></label>
+              <input type="date" class="form-control" id="pgEditTenantMoveIn" required>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pgEditTenantAddress">Current Address <span style="color:#EF4444;">*</span></label>
+            <input type="text" class="form-control" id="pgEditTenantAddress" required>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantIdType">ID Proof Type <span style="color:#EF4444;">*</span></label>
+              <select class="form-control" id="pgEditTenantIdType" required>
+                <option value="Aadhaar Card">Aadhaar Card</option>
+                <option value="PAN Card">PAN Card</option>
+                <option value="Voter ID">Voter ID</option>
+                <option value="Passport">Passport</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgEditTenantIdNumber">ID Proof Number <span style="color:#EF4444;">*</span></label>
+              <input type="text" class="form-control" id="pgEditTenantIdNumber" required>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgEditTenant')">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="pgEditTenantSaveBtn">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PHASE 3: RECORD ADVANCE RENT / SECURITY DEPOSIT PAYMENT MODAL -->
+  <div id="modalPgRecordPayment" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title" id="pgRecordPaymentTitle">Record Payment</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgRecordPayment')">&times;</button>
+      </div>
+      <form id="pgRecordPaymentForm" onsubmit="handlePgRecordPaymentSubmit(event)">
+        <div class="modal-body">
+          <input type="hidden" id="pgRecordPaymentTenantId">
+          <input type="hidden" id="pgRecordPaymentCategory">
+          <div id="pgRecordPaymentHint" style="margin-bottom:14px;"></div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgRecordPaymentAmount">Amount Received (₹) *</label>
+              <input type="number" class="form-control" id="pgRecordPaymentAmount" min="1" step="1" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgRecordPaymentDate">Payment Date *</label>
+              <input type="date" class="form-control" id="pgRecordPaymentDate" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgRecordPaymentMethod">Payment Method <span style="color:#EF4444;">*</span></label>
+              <select class="form-control" id="pgRecordPaymentMethod" onchange="handlePgRecordPaymentMethodChange(this.value)" required>
+                <option value="UPI">UPI</option>
+                <option value="Cash">Cash</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="form-group" id="pgRecordPaymentTxnRefGroup">
+              <label class="form-label" id="pgRecordPaymentTxnRefLabel" for="pgRecordPaymentTxnRef">Transaction ID / UTR <span style="color:#EF4444;">*</span></label>
+              <input type="text" class="form-control" id="pgRecordPaymentTxnRef" placeholder="Enter mandatory UPI UTR">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pgRecordPaymentNotes">Notes (Optional)</label>
+            <input type="text" class="form-control" id="pgRecordPaymentNotes" placeholder="Payment remark">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgRecordPayment')">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="pgRecordPaymentSaveBtn">Record Payment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PHASE 3: ONE-TIME TENANT LOGIN CREDENTIALS MODAL -->
+  <div id="modalPgTenantCredentials" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Tenant Account &amp; Allocation Confirmed</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgTenantCredentials')">&times;</button>
+      </div>
+      <div class="modal-body" id="modalPgTenantCredentialsBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary btn-sm" onclick="closeModal('modalPgTenantCredentials')">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHASE 4: GENERATE MONTHLY PG RENT BILL MODAL -->
+  <div id="modalPgGenerateBill" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Generate Monthly PG Rent Bills</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgGenerateBill')">&times;</button>
+      </div>
+      <form id="formPgGenerateBill" onsubmit="handlePgGenerateBillSubmit(event)">
+        <div class="modal-body">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgGenBillPgSelect">PG Property <span style="color:#EF4444;">*</span></label>
+              <select id="pgGenBillPgSelect" class="form-control" onchange="refreshPgGenerateBillPreview()" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgGenBillMonth">Billing Month <span style="color:#EF4444;">*</span></label>
+              <input type="month" id="pgGenBillMonth" class="form-control" onchange="refreshPgGenerateBillPreview()" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgGenBillMode">Generation Scope</label>
+              <select id="pgGenBillMode" class="form-control" onchange="refreshPgGenerateBillPreview()">
+                <option value="all">All Eligible Occupied Tenants</option>
+                <option value="single">Single Specific Tenant</option>
+              </select>
+            </div>
+            <div class="form-group" id="pgGenBillSingleTenantWrap" style="display:none;">
+              <label class="form-label" for="pgGenBillTenantSelect">Select Tenant <span style="color:#EF4444;">*</span></label>
+              <select id="pgGenBillTenantSelect" class="form-control" onchange="refreshPgGenerateBillPreview()"></select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgGenBillDate">Bill Date <span style="color:#EF4444;">*</span></label>
+              <input type="date" id="pgGenBillDate" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgGenBillDueDate">Due Date <span style="color:#EF4444;">*</span></label>
+              <input type="date" id="pgGenBillDueDate" class="form-control" required>
+            </div>
+          </div>
+          <div id="pgGenBillPreviewBox" class="pg-alert-banner pg-alert-info" style="margin-top:6px;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgGenerateBill')">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="pgGenBillSubmitBtn">Generate Bill(s)</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PHASE 4: BILL DETAILS & PAYMENT HISTORY MODAL -->
+  <div id="modalPgBillDetails" class="modal-backdrop">
+    <div class="modal-container modal-container-lg" style="max-width:780px;">
+      <div class="modal-header">
+        <div class="modal-title" id="modalPgBillDetailsTitle">Monthly Bill Details</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgBillDetails')">&times;</button>
+      </div>
+      <div class="modal-body" id="modalPgBillDetailsBody"></div>
+      <div class="modal-footer" id="modalPgBillDetailsFooter">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgBillDetails')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHASE 4: TENANT COMPLETE BILLING HISTORY MODAL -->
+  <div id="modalPgTenantBillingHistory" class="modal-backdrop">
+    <div class="modal-container modal-container-lg" style="max-width:820px;">
+      <div class="modal-header">
+        <div class="modal-title" id="modalPgTenantBillingHistoryTitle">Tenant Billing History</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgTenantBillingHistory')">&times;</button>
+      </div>
+      <div class="modal-body" id="modalPgTenantBillingHistoryBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgTenantBillingHistory')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHASE 4: COLLECT MONTHLY RENT PAYMENT MODAL -->
+  <div id="modalPgCollectBillPayment" class="modal-backdrop">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">Collect Monthly Rent Payment</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgCollectBillPayment')">&times;</button>
+      </div>
+      <form id="formPgCollectBillPayment" onsubmit="handlePgCollectBillPaymentSubmit(event)">
+        <div class="modal-body">
+          <input type="hidden" id="pgCollectPayBillId">
+          <div id="pgCollectPaySummaryBox" style="margin-bottom:14px;"></div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgCollectPayAmount">Amount Received (₹) <span style="color:#EF4444;">*</span></label>
+              <input type="number" class="form-control" id="pgCollectPayAmount" min="1" step="1" required>
+              <small id="pgCollectPayMaxHint" style="color:#64748B;font-size:0.74rem;display:block;margin-top:3px;"></small>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgCollectPayDate">Payment Date <span style="color:#EF4444;">*</span></label>
+              <input type="date" class="form-control" id="pgCollectPayDate" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgCollectPayMethod">Payment Method <span style="color:#EF4444;">*</span></label>
+              <select class="form-control" id="pgCollectPayMethod" onchange="handlePgCollectPayMethodChange(this.value)" required>
+                <option value="UPI">UPI</option>
+                <option value="Cash">Cash</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="form-group" id="pgCollectPayTxnRefGroup">
+              <label class="form-label" id="pgCollectPayTxnRefLabel" for="pgCollectPayTxnRef">Transaction ID / UTR <span style="color:#EF4444;">*</span></label>
+              <input type="text" class="form-control" id="pgCollectPayTxnRef" placeholder="Enter mandatory UPI UTR">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pgCollectPayNotes">Payment Notes (Optional)</label>
+            <input type="text" class="form-control" id="pgCollectPayNotes" placeholder="e.g. Monthly rent settlement">
+          </div>
+          <div id="pgCollectPayErrorBox" class="pg-alert-banner pg-alert-warn" style="display:none;"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgCollectBillPayment')">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="pgCollectPaySubmitBtn">Confirm &amp; Record Payment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PHASE 4: ON-DEMAND PDF DOCUMENT PREVIEW MODAL -->
+  <div id="modalPgPdfPreview" class="modal-backdrop">
+    <div class="modal-container modal-container-lg" style="max-width:860px;">
+      <div class="modal-header">
+        <div class="modal-title" id="modalPgPdfPreviewTitle">Document Preview</div>
+        <button type="button" class="modal-close-btn" onclick="closeModal('modalPgPdfPreview')">&times;</button>
+      </div>
+      <div class="modal-body" id="modalPgPdfPreviewBody" style="background:#F8FAFC;max-height:72vh;overflow-y:auto;"></div>
+      <div class="modal-footer" id="modalPgPdfPreviewFooter">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('modalPgPdfPreview')">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Application Script -->
   <script src="./assets/js/app.js"></script>
+  <!-- Shared Premium OpenXML Excel Report Engine -->
+  <script src="./assets/js/rentora-excel-engine.js"></script>
+  <!-- PG Management Module Scripts (Phases 1-5) -->
+  <script src="./pg/pg-service.js"></script>
+  <script src="./pg/pg-billing-pdf.js"></script>
+  <script src="./pg/pg-reports-service.js"></script>
+  <script src="./pg/pg-export.js"></script>
+  <script src="./pg/pg-dashboard.js"></script>
   <!-- Tenant-Wise Historical Report Engine -->
   <script src="./assets/js/tenant-report.js"></script>
 </body>

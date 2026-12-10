@@ -48,6 +48,10 @@
     view: 'landing', // 'landing' | 'auth' | 'dashboard'
     authMode: 'signin', // 'signin' | 'signup'
     dashboardTab: 'overview',
+    businessTypes: ['property'],
+    defaultBusiness: 'property',
+    activeBusiness: 'property',
+    businessConfigLoaded: false,
     currentUser: null,
     isDemoMode: false,
     loading: false,
@@ -271,11 +275,13 @@
     window.__rentoraStateGetter = () => state;
     window.__rentoraState = state;
     window.renderAllPortalData = renderAllPortalData;
+    window.showRentoraToast = showToast;
     applyTheme(state.theme);
     setupEventListeners();
     initCalculator();
     setupFirebaseAuthListener();
     renderAllPortalData();
+    window.addEventListener('hashchange', handleRentoraHashRoute);
   }
 
   // ==========================================================================
@@ -342,15 +348,18 @@
     const landingView = document.getElementById('landingView');
     const authView = document.getElementById('authView');
     const dashboardView = document.getElementById('dashboardView');
+    const pgDashboardView = document.getElementById('pgDashboardView');
     const viewSwitchLanding = document.getElementById('viewSwitchLanding');
     const viewSwitchDashboard = document.getElementById('viewSwitchDashboard');
 
     if (typeof window.toggleMobileNav === 'function') window.toggleMobileNav(false);
     if (typeof window.togglePortalSidebar === 'function') window.togglePortalSidebar(false);
+    if (typeof window.togglePgSidebar === 'function') window.togglePgSidebar(false);
 
     if (landingView) landingView.style.display = 'none';
     if (authView) authView.style.display = 'none';
     if (dashboardView) dashboardView.style.display = 'none';
+    if (pgDashboardView) pgDashboardView.style.display = 'none';
 
     if (viewSwitchLanding) viewSwitchLanding.classList.remove('active');
     if (viewSwitchDashboard) viewSwitchDashboard.classList.remove('active');
@@ -362,11 +371,22 @@
       if (authView) authView.style.display = 'block';
       if (viewSwitchDashboard) viewSwitchDashboard.classList.add('active');
     } else if (target === 'dashboard') {
-      if (dashboardView) dashboardView.style.display = 'block';
       if (viewSwitchDashboard) viewSwitchDashboard.classList.add('active');
-      renderAllPortalData();
-      if (typeof window.switchDashboardTab === 'function') {
-        window.switchDashboardTab(state.dashboardTab || 'overview');
+      if (state.activeBusiness === 'pg') {
+        if (pgDashboardView) pgDashboardView.style.display = 'block';
+        if (typeof window.renderPgDashboard === 'function') {
+          window.renderPgDashboard();
+        }
+        const pgRoute = (window.RentoraPGService && window.RentoraPGService.state.activeRoute) || 'dashboard';
+        if (typeof window.navigatePgRoute === 'function') {
+          window.navigatePgRoute(pgRoute);
+        }
+      } else {
+        if (dashboardView) dashboardView.style.display = 'block';
+        renderAllPortalData();
+        if (typeof window.switchDashboardTab === 'function') {
+          window.switchDashboardTab(state.dashboardTab || 'overview');
+        }
       }
     }
 
@@ -459,6 +479,209 @@
     alertBox.style.display = 'block';
   }
 
+  // ==========================================================================
+  // 5A. BUSINESS TYPE SELECTION, SWITCHING & HASH ROUTING
+  // ==========================================================================
+  window.selectRegisterBusinessType = function (type) {
+    const propCard = document.getElementById('bizCardProperty');
+    const pgCard = document.getElementById('bizCardPg');
+    const propRadio = document.querySelector('input[name="authBusinessType"][value="property"]');
+    const pgRadio = document.querySelector('input[name="authBusinessType"][value="pg"]');
+    if (propCard) propCard.classList.toggle('selected', type === 'property');
+    if (pgCard) pgCard.classList.toggle('selected', type === 'pg');
+    if (propRadio) propRadio.checked = type === 'property';
+    if (pgRadio) pgRadio.checked = type === 'pg';
+  };
+
+  window.selectGoogleBusinessType = function (type) {
+    const propCard = document.getElementById('googleBizCardProperty');
+    const pgCard = document.getElementById('googleBizCardPg');
+    const propRadio = document.querySelector('input[name="googleBusinessType"][value="property"]');
+    const pgRadio = document.querySelector('input[name="googleBusinessType"][value="pg"]');
+    if (propCard) propCard.classList.toggle('selected', type === 'property');
+    if (pgCard) pgCard.classList.toggle('selected', type === 'pg');
+    if (propRadio) propRadio.checked = type === 'property';
+    if (pgRadio) pgRadio.checked = type === 'pg';
+  };
+
+  window.getRentoraOwnerBusinessConfig = function () {
+    return {
+      businessTypes: Array.isArray(state.businessTypes) ? [...state.businessTypes] : ['property'],
+      defaultBusiness: state.defaultBusiness || 'property',
+      activeBusiness: state.activeBusiness || 'property'
+    };
+  };
+
+  window.saveOwnerBusinessConfiguration = async function ({ name, businessTypes, defaultBusiness }) {
+    const cleanTypes = Array.isArray(businessTypes) && businessTypes.length > 0 ? businessTypes : ['property'];
+    const cleanDefault = cleanTypes.includes(defaultBusiness) ? defaultBusiness : cleanTypes[0];
+    const businessTypeStr = cleanTypes.length > 1 ? 'both' : cleanTypes[0];
+
+    state.businessTypes = cleanTypes;
+    state.defaultBusiness = cleanDefault;
+    state.businessConfigLoaded = true;
+
+    if (state.currentUser && !state.isDemoMode && isFirebaseReady && fbDb) {
+      const updateDoc = {
+        businessType: businessTypeStr,
+        businessTypes: cleanTypes,
+        defaultBusiness: cleanDefault,
+        updatedAt: new Date().toISOString()
+      };
+      if (name) {
+        updateDoc.name = name;
+        try {
+          if (fbAuth && fbAuth.currentUser && fbAuth.currentUser.displayName !== name) {
+            await fbAuth.currentUser.updateProfile({ displayName: name });
+            state.currentUser = fbAuth.currentUser;
+          }
+        } catch (_) {}
+      }
+      await fbDb.collection('users').doc(state.currentUser.uid).set(updateDoc, { merge: true });
+    }
+  };
+
+  window.switchOwnerBusiness = async function (targetBiz, targetPgRoute) {
+    const biz = targetBiz === 'pg' ? 'pg' : 'property';
+    if (!state.businessTypes.includes(biz)) {
+      state.businessTypes = [...state.businessTypes, biz];
+      if (state.currentUser && !state.isDemoMode && isFirebaseReady && fbDb) {
+        try {
+          await fbDb.collection('users').doc(state.currentUser.uid).set({
+            businessType: state.businessTypes.length > 1 ? 'both' : biz,
+            businessTypes: state.businessTypes,
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+        } catch (err) {
+          console.warn('Could not persist added business type:', err.message);
+        }
+      }
+    }
+
+    state.activeBusiness = biz;
+    if (biz === 'pg') {
+      if (window.RentoraPGService) {
+        window.RentoraPGService.state.activeRoute = targetPgRoute || 'dashboard';
+      }
+      try { history.replaceState(null, '', `#pg/${targetPgRoute || 'dashboard'}`); } catch (_) {}
+      window.switchView('dashboard');
+      showToast('Switched to PG Management', 'info');
+    } else {
+      try { history.replaceState(null, '', `#property/${state.dashboardTab || 'overview'}`); } catch (_) {}
+      window.switchView('dashboard');
+      showToast('Switched to Property Management', 'info');
+    }
+  };
+
+  function handleRentoraHashRoute() {
+    const hash = window.location.hash || '';
+    if (!state.currentUser && !state.isDemoMode) return;
+    if (hash.startsWith('#pg/')) {
+      const route = hash.replace('#pg/', '') || 'dashboard';
+      state.activeBusiness = 'pg';
+      if (window.RentoraPGService) {
+        window.RentoraPGService.state.activeRoute = route;
+      }
+      if (state.view === 'dashboard') {
+        window.switchView('dashboard');
+      }
+    } else if (hash.startsWith('#property/')) {
+      const tab = hash.replace('#property/', '') || 'overview';
+      state.activeBusiness = 'property';
+      state.dashboardTab = tab;
+      if (state.view === 'dashboard') {
+        window.switchView('dashboard');
+      }
+    }
+  }
+
+  async function loadOwnerBusinessConfig(user) {
+    if (!user || !isFirebaseReady || !fbDb) {
+      return { isFirstTime: false };
+    }
+    try {
+      const userSnap = await fbDb.collection('users').doc(user.uid).get();
+      if (userSnap.exists) {
+        const d = userSnap.data() || {};
+        let types = ['property'];
+        if (Array.isArray(d.businessTypes) && d.businessTypes.length > 0) {
+          types = d.businessTypes;
+        } else if (d.businessType === 'both') {
+          types = ['property', 'pg'];
+        } else if (d.businessType === 'pg') {
+          types = ['pg'];
+        }
+        const defBiz = (d.defaultBusiness && types.includes(d.defaultBusiness))
+          ? d.defaultBusiness
+          : (types.includes('pg') && !types.includes('property') ? 'pg' : 'property');
+
+        state.businessTypes = types;
+        state.defaultBusiness = defBiz;
+        state.businessConfigLoaded = true;
+
+        const hash = window.location.hash || '';
+        if (hash.startsWith('#pg/') && types.includes('pg')) {
+          state.activeBusiness = 'pg';
+        } else if (hash.startsWith('#property/') && types.includes('property')) {
+          state.activeBusiness = 'property';
+        } else {
+          state.activeBusiness = defBiz;
+        }
+        return { isFirstTime: false, businessTypes: types, defaultBusiness: defBiz };
+      }
+
+      // Backward compatibility: if user has existing Property Management data, treat as Property Owner
+      const existingProps = await fbDb.collection('properties').where('ownerId', '==', user.uid).limit(1).get();
+      if (!existingProps.empty) {
+        state.businessTypes = ['property'];
+        state.defaultBusiness = 'property';
+        state.activeBusiness = 'property';
+        state.businessConfigLoaded = true;
+        await fbDb.collection('users').doc(user.uid).set({
+          uid: user.uid,
+          name: user.displayName || 'Owner',
+          email: user.email || '',
+          photoUrl: user.photoURL || '',
+          businessType: 'property',
+          businessTypes: ['property'],
+          defaultBusiness: 'property',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        return { isFirstTime: false, businessTypes: ['property'], defaultBusiness: 'property' };
+      }
+
+      return { isFirstTime: true };
+    } catch (err) {
+      console.warn('Owner business config fetch notice:', err.message);
+      return { isFirstTime: false };
+    }
+  }
+
+  window.confirmFirstTimeBusinessType = async function () {
+    const selectedEl = document.querySelector('input[name="googleBusinessType"]:checked');
+    const selected = selectedEl ? selectedEl.value : 'property';
+    const bothChecked = Boolean(document.getElementById('googleRegisterBothBusinesses')?.checked);
+    const types = bothChecked ? ['property', 'pg'] : [selected];
+
+    const btn = document.getElementById('confirmGoogleBusinessBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+    try {
+      await window.saveOwnerBusinessConfiguration({
+        businessTypes: types,
+        defaultBusiness: selected
+      });
+      state.activeBusiness = selected;
+      closeModal('modalSelectBusinessType');
+      showToast(`Configured as ${selected === 'pg' ? 'PG Owner' : 'Property Owner'}!`, 'success');
+      window.switchView('dashboard');
+    } catch (err) {
+      showToast(err.message || 'Could not save business preference.', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Continue to Dashboard →'; }
+    }
+  };
+
   function setupFirebaseAuthListener() {
     if (!isFirebaseReady || !fbAuth) return;
 
@@ -468,7 +691,14 @@
 
       if (user) {
         state.isDemoMode = false;
+        await loadOwnerBusinessConfig(user);
         await syncFromFirestore(user.uid);
+        if (window.RentoraPGService) {
+          window.RentoraPGService.syncPgFromFirestore(user.uid);
+        }
+        if (state.view === 'dashboard') {
+          window.switchView('dashboard');
+        }
       } else {
         detachFirestoreListeners();
         if (!state.isDemoMode) {
@@ -544,6 +774,7 @@
       try {
         clearUserData();
         const userCred = await fbAuth.signInWithEmailAndPassword(email, pass);
+        await loadOwnerBusinessConfig(userCred.user);
         showToast(`Welcome back, ${userCred.user.displayName || userCred.user.email}!`, 'success');
         window.switchView('dashboard');
       } catch (err) {
@@ -566,6 +797,11 @@
       const email = document.getElementById('authRegisterEmail').value.trim();
       const pass = document.getElementById('authRegisterPassword').value;
       const phone = document.getElementById('authRegisterPhone').value.trim();
+      const selectedBizEl = document.querySelector('input[name="authBusinessType"]:checked');
+      const selectedBiz = selectedBizEl ? selectedBizEl.value : 'property';
+      const bothBiz = Boolean(document.getElementById('authRegisterBothBusinesses')?.checked);
+      const businessTypes = bothBiz ? ['property', 'pg'] : [selectedBiz];
+      const businessTypeStr = businessTypes.length > 1 ? 'both' : selectedBiz;
       const btn = document.getElementById('authSignUpBtn');
 
       if (!name) {
@@ -587,12 +823,20 @@
 
         await user.updateProfile({ displayName: name });
 
+        state.businessTypes = businessTypes;
+        state.defaultBusiness = selectedBiz;
+        state.activeBusiness = selectedBiz;
+        state.businessConfigLoaded = true;
+
         if (fbDb) {
           await fbDb.collection('users').doc(user.uid).set({
             uid: user.uid,
             name: name,
             email: email,
             phone: phone || '',
+            businessType: businessTypeStr,
+            businessTypes: businessTypes,
+            defaultBusiness: selectedBiz,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           });
@@ -631,6 +875,8 @@
       const result = await fbAuth.signInWithPopup(provider);
       const user = result.user;
 
+      const configStatus = await loadOwnerBusinessConfig(user);
+
       if (fbDb) {
         await fbDb.collection('users').doc(user.uid).set({
           uid: user.uid,
@@ -639,6 +885,13 @@
           photoUrl: user.photoURL || '',
           updatedAt: new Date().toISOString()
         }, { merge: true });
+      }
+
+      if (configStatus && configStatus.isFirstTime) {
+        showToast(`Welcome ${user.displayName || user.email}! Choose your business type.`, 'info');
+        window.switchView('dashboard');
+        openModal('modalSelectBusinessType');
+        return;
       }
 
       showToast(`Logged in as ${user.displayName || user.email}!`, 'success');
@@ -653,6 +906,9 @@
   window.enterDemoMode = function () {
     clearUserData();
     state.isDemoMode = true;
+    state.businessTypes = ['property', 'pg'];
+    state.defaultBusiness = 'property';
+    state.activeBusiness = (window.location.hash || '').startsWith('#pg/') ? 'pg' : 'property';
     state.currentUser = {
       uid: 'demo-user-1',
       displayName: 'Deepak Sharma (Demo)',
@@ -667,8 +923,13 @@
     state.settlements = [...DEMO_FIXTURES.settlements];
     state.settings = { ...DEMO_FIXTURES.settings };
 
+    if (window.RentoraPGService) {
+      window.RentoraPGService.loadPgDemoData();
+    }
+
+    updatePropertyDropdown();
     updateAuthUI(state.currentUser);
-    showToast('Loaded Demo Sample Data (Krishna Residency)', 'info');
+    showToast('Loaded Demo Sample Data (Property & PG Modes)', 'info');
     window.switchView('dashboard');
   };
 
@@ -680,8 +941,13 @@
     clearUserData();
     state.currentUser = null;
     state.isDemoMode = false;
+    state.businessTypes = ['property'];
+    state.defaultBusiness = 'property';
+    state.activeBusiness = 'property';
+    state.businessConfigLoaded = false;
     updateAuthUI(null);
     showToast('Signed out of Rentora account.', 'info');
+    try { history.replaceState(null, '', '#hero'); } catch (_) {}
     window.switchView('landing');
   };
 
@@ -695,6 +961,9 @@
     state.payments = [];
     state.settlements = [];
     state.settings = null;
+    if (window.RentoraPGService) {
+      window.RentoraPGService.clearPgData();
+    }
     renderAllPortalData();
   }
 

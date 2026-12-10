@@ -138,5 +138,173 @@ service cloud.firestore {
         (resource.data.ownerId != null && resource.data.ownerId == request.auth.uid)
       );
     }
+
+    // =========================================================================
+    // PG MANAGEMENT MODULE COLLECTIONS (PHASE 1)
+    // Strictly isolated from Property Management & Tenant APK collections.
+    // Owner-level isolation: every record must belong to request.auth.uid.
+    // =========================================================================
+
+    function belongsToOwnerPg(pgId) {
+      return isAuthenticated() &&
+        pgId != null &&
+        exists(/databases/$(database)/documents/pg_properties/$(pgId)) &&
+        get(/databases/$(database)/documents/pg_properties/$(pgId)).data.ownerId == request.auth.uid;
+    }
+
+    function belongsToOwnerPgRoom(pgId, roomId) {
+      return belongsToOwnerPg(pgId) &&
+        roomId != null &&
+        exists(/databases/$(database)/documents/pg_rooms/$(roomId)) &&
+        get(/databases/$(database)/documents/pg_rooms/$(roomId)).data.ownerId == request.auth.uid &&
+        get(/databases/$(database)/documents/pg_rooms/$(roomId)).data.pgId == pgId;
+    }
+
+    function belongsToOwnerPgTenant(pgId, pgTenantId) {
+      return belongsToOwnerPg(pgId) &&
+        pgTenantId != null &&
+        existsAfter(/databases/$(database)/documents/pg_tenants/$(pgTenantId)) &&
+        getAfter(/databases/$(database)/documents/pg_tenants/$(pgTenantId)).data.ownerId == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/pg_tenants/$(pgTenantId)).data.pgId == pgId;
+    }
+
+    // PG Properties Collection
+    match /pg_properties/{pgId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isCreatingOwnDoc();
+      allow update: if isOwner(resource.data) && request.auth.uid == request.resource.data.ownerId;
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Rooms Collection (Every room belongs to an owner-verified PG)
+    match /pg_rooms/{roomId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isCreatingOwnDoc() && belongsToOwnerPg(request.resource.data.pgId);
+      allow update: if isOwner(resource.data) &&
+        request.auth.uid == request.resource.data.ownerId &&
+        belongsToOwnerPg(request.resource.data.pgId);
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Beds Collection (Every bed belongs to an owner-verified PG & Room)
+    match /pg_beds/{bedId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isCreatingOwnDoc() && belongsToOwnerPgRoom(request.resource.data.pgId, request.resource.data.roomId);
+      allow update: if isOwner(resource.data) &&
+        request.auth.uid == request.resource.data.ownerId &&
+        belongsToOwnerPgRoom(request.resource.data.pgId, request.resource.data.roomId) &&
+        (request.resource.data.status != 'occupied' || (
+          (resource.data.status == 'vacant' && request.resource.data.currentTenantId != null) ||
+          (resource.data.status == 'occupied' && request.resource.data.currentTenantId == resource.data.currentTenantId)
+        ));
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Tenants Collection (Every PG tenant belongs to an owner-verified PG)
+    match /pg_tenants/{pgTenantId} {
+      allow read: if isOwner(resource.data) ||
+        (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
+      allow create: if isCreatingOwnDoc() && belongsToOwnerPg(request.resource.data.pgId);
+      allow update: if isOwner(resource.data) &&
+        request.auth.uid == request.resource.data.ownerId &&
+        belongsToOwnerPg(request.resource.data.pgId);
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Payments Collection (Immutable Append-Only PG Payment Ledger)
+    match /pg_payments/{paymentId} {
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        isOwner(resource.data) ||
+        (resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid)
+      );
+      allow list: if isOwner(resource.data) ||
+        (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
+      allow create: if isCreatingOwnDoc() &&
+        belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId);
+      allow update: if false;
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Bills Collection (Owner-isolated monthly PG bills with immutable rent snapshots)
+    match /pg_bills/{pgBillId} {
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        isOwner(resource.data) ||
+        (resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid)
+      );
+      allow list: if isOwner(resource.data) ||
+        (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
+      allow create: if isCreatingOwnDoc() &&
+        belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId);
+      allow update: if isOwner(resource.data) &&
+        request.auth.uid == request.resource.data.ownerId &&
+        belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId) &&
+        request.resource.data.currentRent == resource.data.currentRent &&
+        request.resource.data.previousDue == resource.data.previousDue &&
+        request.resource.data.billingMonth == resource.data.billingMonth &&
+        request.resource.data.pgTenantId == resource.data.pgTenantId;
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Transfers Collection (Immutable Append-Only Bed Transfer History)
+    match /pg_transfers/{transferId} {
+      allow read: if isOwner(resource.data) ||
+        (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
+      allow create: if isCreatingOwnDoc() &&
+        belongsToOwnerPg(request.resource.data.fromPgId) &&
+        belongsToOwnerPgTenant(request.resource.data.toPgId, request.resource.data.pgTenantId);
+      allow update: if false;
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Advance Credits Collection (Single-Use Atomic Bill Credit Settlement)
+    match /pg_advance_credits/{creditId} {
+      allow read: if isOwner(resource.data) ||
+        (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
+      allow create: if isCreatingOwnDoc() &&
+        belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId) &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.status == 'available';
+      allow update: if isOwner(resource.data) &&
+        request.auth.uid == request.resource.data.ownerId &&
+        resource.data.status == 'available' &&
+        request.resource.data.status == 'applied' &&
+        request.resource.data.amount == resource.data.amount &&
+        request.resource.data.pgTenantId == resource.data.pgTenantId;
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Transfer Adjustments Collection (Immutable Pro-Rata Transfer Adjustments)
+    match /pg_transfer_adjustments/{adjId} {
+      allow read: if isOwner(resource.data) ||
+        (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
+      allow create: if isCreatingOwnDoc() &&
+        belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId) &&
+        request.resource.data.amount > 0;
+      allow update: if isOwner(resource.data) &&
+        request.auth.uid == request.resource.data.ownerId &&
+        resource.data.status == 'pending' &&
+        request.resource.data.status == 'applied' &&
+        request.resource.data.amount == resource.data.amount &&
+        request.resource.data.pgTenantId == resource.data.pgTenantId;
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Financial Ledger Collection (Immutable Append-Only Transfer & Settlement Audit Trail)
+    match /pg_financial_ledger/{entryId} {
+      allow read: if isOwner(resource.data) ||
+        (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
+      allow create: if isCreatingOwnDoc() &&
+        belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId) &&
+        request.resource.data.amount >= 0;
+      allow update: if false;
+      allow delete: if isOwner(resource.data);
+    }
+
+    // PG Settings Collection (Doc ID is owner UID)
+    match /pg_settings/{userId} {
+      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    }
   }
 }

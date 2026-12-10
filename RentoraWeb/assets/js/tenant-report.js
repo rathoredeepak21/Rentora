@@ -2177,15 +2177,346 @@
     }
   };
 
+  // ── Shared Premium Property Excel Builder (Reuses RentoraExcelEngine) ──────
+  window.buildPropertyPremiumExcelSpec = function (data, engOverride) {
+    const eng = engOverride || window.RentoraExcelEngine;
+    if (!eng) throw new Error('RentoraExcelEngine is unavailable.');
+
+    const properties = data.properties;
+    const units = data.units;
+    const tenants = data.tenants;
+    const filteredBills = data.bills;
+    const filteredPayments = data.payments;
+    const filteredTenants = data.tenants;
+    const newTenantsList = data.newTenants;
+    const vacatedTenantsList = data.vacatedTenants;
+    const outstandingBills = data.outstandingBills;
+    const fin = data.summary;
+    const monthLabel = data.periodLabel;
+    const selectedPropertyNames = data.propertyNames;
+    const propertyId = data.propertyId;
+    const genTime = new Date().toLocaleString('en-IN', {
+      day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+
+    const coverBase = {
+      brand: 'RENTORA PROPERTY MANAGEMENT',
+      title: 'Monthly Property Financial & Occupancy Report',
+      subtitle: `${selectedPropertyNames}  •  Consolidated Portfolio Statement`,
+      scopeLabel: selectedPropertyNames,
+      periodLabel: monthLabel,
+      generatedAt: genTime
+    };
+
+    const sheets = [];
+
+    // ── 1. Executive Summary (KPIs + Category Separation + 2 Native Charts) ──
+    const exec = eng.createSheetBuilder('Executive Summary', {
+      orientation: 'landscape',
+      fitToHeight: 1,
+      colWidths: [34, 14, 30, 14, 14, 14, 14, 14]
+    });
+    exec.addCover({ ...coverBase, spanCols: 8 });
+    exec.addKpiCards([
+      { label: 'Expected Rent', value: Number(fin.expectedRent) || 0, currency: true, theme: 'Blue' },
+      { label: 'Total Collected', value: Number(fin.totalCollected) || 0, currency: true, theme: 'Green' },
+      { label: 'Total Outstanding', value: Number(fin.totalOutstanding) || 0, currency: true, theme: 'Red' },
+      { label: 'Occupancy Rate', value: `${Math.round(Number(fin.occupancyRate) || 0)}% (${fin.occupiedRooms}/${fin.totalRooms})`, theme: 'Purple' }
+    ], 2);
+    exec.addKpiCards([
+      { label: 'Paid Bills', value: Number(fin.paidBillsCount) || 0, theme: 'Green' },
+      { label: 'Partial Bills', value: Number(fin.partialBillsCount) || 0, theme: 'Orange' },
+      { label: 'Unpaid Bills', value: Number(fin.unpaidBillsCount) || 0, theme: 'Red' },
+      { label: 'New / Vacated', value: `${fin.newTenantsCount} / ${fin.vacatedTenantsCount}`, theme: 'Blue' }
+    ], 2);
+
+    exec.addSectionHeading('Rent, Collection & Portfolio Overview', 8);
+    const collTbl = exec.addTable({
+      headers: [
+        { label: 'Collection Category', span: 2 },
+        { label: 'Amount Collected (₹)', format: 'currency', tone: 'green', sumFormula: true, span: 2 },
+        { label: 'Occupancy / Count Category', span: 2 },
+        { label: 'Units / Value', format: 'number', span: 2 }
+      ],
+      rows: [
+        ['Rent Collection', Number(fin.collRent) || 0, 'Occupied Units', Number(fin.occupiedRooms) || 0],
+        ['Electricity Collection', Number(fin.collElec) || 0, 'Vacant Units', Number(fin.vacantRooms) || 0],
+        ['Water Collection', Number(fin.collWater) || 0, 'Previous Due Billed', Number(fin.previousDueTotal) || 0],
+        ['Parking Collection', Number(fin.collParking) || 0, 'Rent Received', Number(fin.rentCollected) || 0],
+        ['Maintenance', Number(fin.collMaint) || 0, 'Rent Due', Number(fin.rentOutstanding) || 0],
+        ['Other Charges', Number(fin.collOther) || 0, 'Active New Tenants', Number(fin.newTenantsCount) || 0],
+        ['Previous Due Collection', Number(fin.collPrevDue) || 0, 'Vacated Tenants', Number(fin.vacatedTenantsCount) || 0]
+      ],
+      totalsRow: ['TOTAL COLLECTION', null, 'Total Rooms', Number(fin.totalRooms) || 0],
+      autoFilter: false
+    });
+
+    const chartRow = collTbl.lastRow + 1;
+    exec.addChart({
+      type: 'bar',
+      currency: true,
+      title: 'Collection Breakdown by Category',
+      anchor: { col: 0, row: chartRow, colEnd: 4, rowEnd: chartRow + 12 },
+      categoriesRange: `'Executive Summary'!$A$${collTbl.dataStartRow}:$A$${collTbl.dataEndRow}`,
+      series: [{ name: 'Amount Collected', valuesRange: `'Executive Summary'!$C$${collTbl.dataStartRow}:$C$${collTbl.dataEndRow}`, color: '2563EB' }]
+    });
+    exec.addChart({
+      type: 'doughnut',
+      currency: false,
+      title: 'Unit Occupancy Distribution',
+      anchor: { col: 4, row: chartRow, colEnd: 8, rowEnd: chartRow + 12 },
+      categoriesRange: `'Executive Summary'!$E$${collTbl.dataStartRow}:$E$${collTbl.dataStartRow + 1}`,
+      series: [{ name: 'Units', valuesRange: `'Executive Summary'!$G$${collTbl.dataStartRow}:$G$${collTbl.dataStartRow + 1}` }],
+      sliceColors: ['10B981', 'F59E0B'],
+      sliceCount: 2
+    });
+
+    if (propertyId === 'all' && properties.length > 0) {
+      exec.addSectionHeading('Property Summary Details', 8);
+      exec.addTable({
+        headers: [
+          { label: 'Property Name' }, { label: 'Type' }, { label: 'Address' },
+          { label: 'Total Units', format: 'number', sumFormula: true },
+          { label: 'Occupied', format: 'number', sumFormula: true },
+          { label: 'Vacant', format: 'number', sumFormula: true },
+          { label: 'Active Tenants', format: 'number', sumFormula: true },
+          { label: 'Vacated', format: 'number', sumFormula: true }
+        ],
+        rows: properties.map(p => {
+          const pUnits = units.filter(u => u.propertyId === p.id);
+          const pTotal = p.totalUnits || pUnits.length;
+          const pOccupied = pUnits.filter(u => u.status === 'occupied').length;
+          const pVacant = Math.max(0, pTotal - pOccupied);
+          const pActiveTenants = tenants.filter(t => t.propertyId === p.id && t.status === 'active').length;
+          const pVacatedTenants = tenants.filter(t => t.propertyId === p.id && t.status === 'vacated').length;
+          return [p.name, p.type || 'Property', p.address || '', pTotal, pOccupied, pVacant, pActiveTenants, pVacatedTenants];
+        }),
+        totalsRow: ['TOTAL', `${properties.length} Properties`, '', null, null, null, null, null],
+        autoFilter: false
+      });
+    }
+    exec.sheet.printArea = `A1:H${exec.getRow()}`;
+    sheets.push(exec);
+
+    // ── 2. Tenant Details Sheet ──
+    const sTenants = eng.createSheetBuilder('Tenant Details', { colWidths: [24, 18, 36, 18, 16] });
+    sTenants.addCover({ ...coverBase, title: 'Active Tenant Details', spanCols: 5 });
+    sTenants.addSectionHeading(`Residents in Selected Scope (${filteredTenants.length})`, 5);
+    sTenants.addTable({
+      headers: [
+        { label: 'Tenant Name' }, { label: 'Mobile Number' }, { label: 'Property' },
+        { label: 'Monthly Rent (₹)', format: 'currency', sumFormula: true }, { label: 'Move-in Date', align: 'center' }
+      ],
+      rows: filteredTenants.map(t => [
+        t.name, t.mobile || t.mobileNumber || '',
+        properties.find(p => p.id === t.propertyId)?.name || selectedPropertyNames,
+        Number(t.rent || t.monthlyRent || 0), formatExcelDate(t.moveIn || t.moveInDate)
+      ]),
+      totalsRow: ['TOTAL', `${filteredTenants.length} Tenant(s)`, '', null, ''],
+      freezeHeader: true
+    });
+    sTenants.sheet.printArea = `A1:E${sTenants.getRow()}`;
+    sheets.push(sTenants);
+
+    // ── 3. Bills Sheet ──
+    const sBills = eng.createSheetBuilder('Bills', { colWidths: [18, 22, 14, 14, 16, 15, 16, 16] });
+    sBills.addCover({ ...coverBase, title: 'Generated Monthly Bills', spanCols: 8 });
+    sBills.addSectionHeading(`Monthly Bills (${filteredBills.length})`, 8);
+    sBills.addTable({
+      headers: [
+        { label: 'Bill Number' }, { label: 'Tenant Name' },
+        { label: 'Rent (₹)', format: 'currency', sumFormula: true },
+        { label: 'Previous Due (₹)', format: 'currency', sumFormula: true },
+        { label: 'Total Payable (₹)', format: 'currency', sumFormula: true },
+        { label: 'Paid (₹)', format: 'currency', tone: 'green', sumFormula: true },
+        { label: 'Remaining Due (₹)', format: 'currency', tone: 'red', sumFormula: true },
+        { label: 'Payment Status', format: 'status' }
+      ],
+      rows: filteredBills.map(b => [
+        b.billNumber || '—', tenants.find(t => t.id === b.tenantId)?.name || b.tenantName || 'Tenant',
+        Number(b.rent || 0), Number(b.previousDue || 0), Number(b.totalAmount || 0),
+        Number(b.paidAmount || 0), Number(b.remainingAmount || 0), paymentStatusLabel(b)
+      ]),
+      totalsRow: ['TOTAL', `${filteredBills.length} Bill(s)`, null, null, null, null, null, ''],
+      freezeHeader: true
+    });
+    sBills.sheet.printArea = `A1:H${sBills.getRow()}`;
+    sheets.push(sBills);
+
+    // ── 4. Payments Sheet ──
+    const sPay = eng.createSheetBuilder('Payments', { colWidths: [14, 22, 26, 16, 16, 20, 16] });
+    sPay.addCover({ ...coverBase, title: 'Recorded Payments Ledger', spanCols: 7 });
+    sPay.addSectionHeading(`Approved & Recorded Payments (${filteredPayments.length})`, 7);
+    sPay.addTable({
+      headers: [
+        { label: 'Payment Date' }, { label: 'Tenant Name' }, { label: 'Bill / Allocation', format: 'wrap' },
+        { label: 'Amount Paid (₹)', format: 'currency', tone: 'green', sumFormula: true },
+        { label: 'Payment Method' }, { label: 'Transaction ID' }, { label: 'Status', format: 'status' }
+      ],
+      rows: filteredPayments.map(p => {
+        const tenantName = tenants.find(t => t.id === p.tenantId)?.name || p.tenantName || 'Tenant';
+        let billNo = '-';
+        let billStatus = (p.status || 'approved').toUpperCase();
+        if (Array.isArray(p.allocations) && p.allocations.length > 0) {
+          billNo = p.allocations.map(a => {
+            if (a.type === 'advance') return `Advance (₹${a.amount})`;
+            const b = filteredBills.find(tb => tb.id === a.billId);
+            return `${b ? b.billNumber : a.billId} (₹${a.amount})`;
+          }).join(', ');
+        } else {
+          const bill = filteredBills.find(b => b.id === p.billId);
+          billNo = bill ? bill.billNumber : (p.billId === 'advance' ? 'Advance Payment' : '-');
+          if (bill) billStatus = paymentStatusLabel(bill);
+        }
+        return [
+          formatExcelDate(getPaymentDate(p)), tenantName, billNo,
+          Number(p.amount) || Number(p.amountPaid) || 0,
+          paymentMethodLabel(p.paymentMethod || p.mode),
+          p.transactionId || p.referenceId || '—', billStatus
+        ];
+      }),
+      totalsRow: ['TOTAL', `${filteredPayments.length} Txn(s)`, '', null, '', '', ''],
+      freezeHeader: true
+    });
+    sPay.sheet.printArea = `A1:G${sPay.getRow()}`;
+    sheets.push(sPay);
+
+    // ── 5. Outstanding Sheet ──
+    const sOut = eng.createSheetBuilder('Outstanding', { colWidths: [22, 12, 16, 15, 16, 15, 14, 13, 15] });
+    sOut.addCover({ ...coverBase, title: 'Outstanding Dues Report', spanCols: 9 });
+    sOut.addSectionHeading(`Pending / Overdue Balances (${outstandingBills.length})`, 9);
+    sOut.addTable({
+      headers: [
+        { label: 'Tenant' }, { label: 'Room' },
+        { label: 'Total Bill (₹)', format: 'currency', sumFormula: true },
+        { label: 'Paid (₹)', format: 'currency', tone: 'green', sumFormula: true },
+        { label: 'Due (₹)', format: 'currency', tone: 'red', sumFormula: true },
+        { label: 'Due Since' }, { label: 'Due Date' },
+        { label: 'Days Overdue', format: 'number' }, { label: 'Status', format: 'status' }
+      ],
+      rows: outstandingBills.map(b => {
+        const tenant = tenants.find(t => t.id === b.tenantId);
+        const tenantName = tenant ? tenant.name : (b.tenantName || 'Tenant');
+        const unitNo = units.find(u => u.id === b.unitId)?.unitNumber || b.unitNumber || '-';
+        return [
+          tenantName, unitNo, Number(b.totalAmount || 0), Number(b.paidAmount || 0),
+          Number(b.remainingAmount || 0), formatMonthReadable(b.billingMonth),
+          formatExcelDate(b.dueDate), Number(getDaysOverdue(b.dueDate) || 0), paymentStatusLabel(b)
+        ];
+      }),
+      totalsRow: ['TOTAL OUTSTANDING', `${outstandingBills.length} Bill(s)`, null, null, null, '', '', '', ''],
+      freezeHeader: true
+    });
+    sOut.sheet.printArea = `A1:I${sOut.getRow()}`;
+    sheets.push(sOut);
+
+    // ── 6. Occupancy & Tenant Activity Sheet ──
+    const sOcc = eng.createSheetBuilder('Occupancy & Activity', { colWidths: [24, 16, 16, 16, 16] });
+    sOcc.addCover({ ...coverBase, title: 'Occupancy & Resident Movement', spanCols: 5 });
+    sOcc.addSectionHeading('Unit Occupancy Summary', 5);
+    sOcc.addTable({
+      headers: [{ label: 'Occupancy Metric' }, { label: 'Value', format: 'number' }, { label: 'Rate', format: 'percent' }],
+      rows: [
+        ['Total Units', fin.totalRooms, 100],
+        ['Occupied Units', fin.occupiedRooms, fin.occupancyRate],
+        ['Vacant Units', fin.vacantRooms, fin.vacancyRate]
+      ],
+      autoFilter: false
+    });
+    sOcc.addSectionHeading(`New Tenants Moved In (${newTenantsList.length})`, 5);
+    sOcc.addTable({
+      headers: [{ label: 'Tenant Name' }, { label: 'Room' }, { label: 'Move-in Date' }, { label: 'Monthly Rent (₹)', format: 'currency', sumFormula: true }],
+      rows: newTenantsList.map(t => [t.name, units.find(u => u.id === t.unitId)?.unitNumber || t.unitNumber || '-', formatExcelDate(t.moveIn || t.moveInDate), Number(t.rent || t.monthlyRent || 0)]),
+      totalsRow: newTenantsList.length > 0 ? ['TOTAL', `${newTenantsList.length} New`, '', null] : null,
+      autoFilter: false
+    });
+    sOcc.addSectionHeading(`Vacated Tenants (${vacatedTenantsList.length})`, 5);
+    sOcc.addTable({
+      headers: [{ label: 'Tenant Name' }, { label: 'Room' }, { label: 'Move-in Date' }, { label: 'Move-out Date' }, { label: 'Rent (₹)', format: 'currency', sumFormula: true }],
+      rows: vacatedTenantsList.map(t => [t.name, units.find(u => u.id === t.unitId)?.unitNumber || t.unitNumber || '-', formatExcelDate(t.moveIn || t.moveInDate), formatExcelDate(t.moveOut || t.moveOutDate), Number(t.rent || t.monthlyRent || 0)]),
+      totalsRow: vacatedTenantsList.length > 0 ? ['TOTAL', `${vacatedTenantsList.length} Vacated`, '', '', null] : null,
+      autoFilter: false
+    });
+    sOcc.sheet.printArea = `A1:E${sOcc.getRow()}`;
+    sheets.push(sOcc);
+
+    // ── 7. Electricity & Water Utilities Sheet ──
+    const sUtil = eng.createSheetBuilder('Electricity & Water', { colWidths: [20, 34, 12, 13, 13, 12, 13, 14] });
+    sUtil.addCover({ ...coverBase, title: 'Utility Metering & Charges', spanCols: 8 });
+    sUtil.addSectionHeading('Electricity Billing Breakdown', 8);
+    sUtil.addTable({
+      headers: [
+        { label: 'Tenant Name' }, { label: 'Property' }, { label: 'Type' },
+        { label: 'Prev Reading' }, { label: 'Curr Reading' }, { label: 'Units' },
+        { label: 'Fixed (₹)', format: 'currency' }, { label: 'Charge (₹)', format: 'currency', sumFormula: true }
+      ],
+      rows: filteredBills.map(b => {
+        const tenantName = tenants.find(t => t.id === b.tenantId)?.name || b.tenantName || 'Tenant';
+        const propName = properties.find(p => p.id === b.propertyId)?.name || selectedPropertyNames;
+        const eType = b.electricityBillType || (b.electricityCharge > 0 ? (b.electricityUnits ? 'perUnit' : 'fixed') : 'none');
+        if (eType === 'fixed') return [tenantName, propName, 'Fixed', '-', '-', '-', Number(b.electricityFixedAmount || b.electricityCharge || 0), Number(b.electricityCharge || 0)];
+        if (eType === 'none') return [tenantName, propName, 'None', '-', '-', '-', 0, 0];
+        return [tenantName, propName, 'Per Unit', String(b.previousMeterReading || 0), String(b.currentMeterReading || 0), String(b.electricityUnits || 0), 0, Number(b.electricityCharge || 0)];
+      }),
+      totalsRow: ['TOTAL ELECTRICITY', '', '', '', '', '', '', null],
+      autoFilter: false
+    });
+    sUtil.addSectionHeading('Water Billing Breakdown', 8);
+    sUtil.addTable({
+      headers: [
+        { label: 'Tenant Name' }, { label: 'Property' }, { label: 'Type' },
+        { label: 'Prev Reading' }, { label: 'Curr Reading' }, { label: 'Units' },
+        { label: 'Fixed (₹)', format: 'currency' }, { label: 'Charge (₹)', format: 'currency', sumFormula: true }
+      ],
+      rows: filteredBills.map(b => {
+        const tenantName = tenants.find(t => t.id === b.tenantId)?.name || b.tenantName || 'Tenant';
+        const propName = properties.find(p => p.id === b.propertyId)?.name || selectedPropertyNames;
+        const wType = b.waterBillType || (b.waterCharge > 0 ? 'fixed' : 'none');
+        if (wType === 'fixed') return [tenantName, propName, 'Fixed', '-', '-', '-', Number(b.waterFixedAmount || b.waterCharge || 0), Number(b.waterCharge || 0)];
+        if (wType === 'none') return [tenantName, propName, 'None', '-', '-', '-', 0, 0];
+        return [tenantName, propName, 'Per Unit', String(b.previousWaterReading || 0), String(b.currentWaterReading || 0), String(b.waterUnits || 0), 0, Number(b.waterCharge || 0)];
+      }),
+      totalsRow: ['TOTAL WATER', '', '', '', '', '', '', null],
+      autoFilter: false
+    });
+    sUtil.sheet.printArea = `A1:H${sUtil.getRow()}`;
+    sheets.push(sUtil);
+
+    // ── 8. Date-Wise Collection + Trend Chart ──
+    const dateMap = {};
+    filteredPayments.forEach(p => {
+      const dExcel = formatExcelDate(getPaymentDate(p));
+      dateMap[dExcel] = (dateMap[dExcel] || 0) + (Number(p.amount) || Number(p.amountPaid) || 0);
+    });
+    const sortedDates = Object.keys(dateMap).sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+    const sDate = eng.createSheetBuilder('Date-wise Collection', { colWidths: [20, 22, 18, 18, 18, 18] });
+    sDate.addCover({ ...coverBase, title: 'Date-Wise Collection Trend', spanCols: 6 });
+    sDate.addSectionHeading('Daily Collections', 6);
+    const dTbl = sDate.addTable({
+      headers: [{ label: 'Date' }, { label: 'Amount Collected (₹)', format: 'currency', tone: 'green', sumFormula: true }],
+      rows: sortedDates.map(d => [d, dateMap[d]]),
+      totalsRow: sortedDates.length > 0 ? ['TOTAL', null] : null,
+      freezeHeader: true
+    });
+    if (sortedDates.length > 0) {
+      sDate.addChart({
+        type: 'bar',
+        title: 'Daily Collection Trend',
+        anchor: { col: 0, row: dTbl.lastRow + 1, colEnd: 6, rowEnd: dTbl.lastRow + 14 },
+        categoriesRange: `'Date-wise Collection'!$A$${dTbl.dataStartRow}:$A$${dTbl.dataEndRow}`,
+        series: [{ name: 'Amount Collected', valuesRange: `'Date-wise Collection'!$B$${dTbl.dataStartRow}:$B$${dTbl.dataEndRow}`, color: '10B981' }]
+      });
+    }
+    sDate.sheet.printArea = `A1:F${sDate.getRow()}`;
+    sheets.push(sDate);
+
+    return { title: coverBase.title, sheets };
+  };
+
   // ── Property Excel Generation ───────────────────────────────────────────────
   window.downloadPropertyExcel = function () {
     const data = assemblePropertyReportData(_currentReportPropertyId, _currentPropMonth, _currentPropStartDate, _currentPropEndDate);
     if (data.error) { alert(data.message); return; }
-
-    if (typeof XLSX === 'undefined') {
-      alert('Excel library not loaded. Please check your internet connection and try again.');
-      return;
-    }
 
     const exportBtn = document.getElementById('rptExcelBtn');
     const origHtml = exportBtn ? exportBtn.innerHTML : '';
@@ -2195,6 +2526,21 @@
     }
 
     try {
+      const safeName = String(data.propertyNames).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeMonth = String(data.periodLabel).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const filename = `Rentora_PropertyReport_${safeName}_${safeMonth}.xlsx`;
+
+      if (window.RentoraExcelEngine) {
+        const spec = window.buildPropertyPremiumExcelSpec(data, window.RentoraExcelEngine);
+        window.RentoraExcelEngine.exportWorkbook(spec, filename);
+        return;
+      }
+
+      if (typeof XLSX === 'undefined') {
+        alert('Excel library not loaded. Please check your internet connection and try again.');
+        return;
+      }
+
       const properties = data.properties;
       const units = data.units;
       const tenants = data.tenants;
@@ -2205,12 +2551,11 @@
       const vacatedTenantsList = data.vacatedTenants;
       const outstandingBills = data.outstandingBills;
       const fin = data.summary;
-      const monthStr = data.monthStr || '';
       const monthLabel = data.periodLabel;
       const selectedPropertyNames = data.propertyNames;
       const propertyId = data.propertyId;
 
-      // Helper cell functions matching mobile app
+      // Fallback SheetJS helpers
       const currencyCell = (v) => ({ v: Number(v) || 0, t: 'n', z: '"₹"#,##,##0' });
       const percentCell = (v) => ({ v: (Number(v) || 0) / 100, t: 'n', z: '0%' });
       const numCell = (v) => ({ v: Number(v) || 0, t: 'n' });
@@ -2541,10 +2886,6 @@
       XLSX.utils.book_append_sheet(wb, wsOccupancy, 'Occupancy');
       XLSX.utils.book_append_sheet(wb, wsDateWise, 'Date-wise Collection');
       XLSX.utils.book_append_sheet(wb, wsCollectionSummary, 'Collection Summary');
-
-      const safeName = String(selectedPropertyNames).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const safeMonth = String(monthLabel).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filename = `Rentora_PropertyReport_${safeName}_${safeMonth}.xlsx`;
 
       XLSX.writeFile(wb, filename);
     } catch (err) {
@@ -3256,6 +3597,274 @@
     return window.downloadTenantPDF();
   };
 
+  // ── Shared Premium Tenant Historical Excel Builder (Reuses RentoraExcelEngine) ──
+  window.buildTenantPremiumExcelSpec = function (data, engOverride) {
+    const eng = engOverride || window.RentoraExcelEngine;
+    if (!eng) throw new Error('RentoraExcelEngine is unavailable.');
+
+    const genTime = fmtDateTime(new Date().toISOString());
+    const sheets = [];
+
+    if (data.reportType === 'active') {
+      const { tenant, property, unit, readings, bills, payments, ledger, summary: fin, startDate, endDate } = data;
+      const coverBase = {
+        brand: 'RENTORA PROPERTY MANAGEMENT',
+        title: `Active Tenant Historical Report — ${tenant.name}`,
+        subtitle: `${property.name || 'Property'} • Room ${tenant.unitNumber || '—'}`,
+        scopeLabel: `${tenant.name} (${property.name || 'Property'})`,
+        periodLabel: `${fmtDate(startDate)} → ${fmtDate(endDate)}`,
+        generatedAt: genTime
+      };
+
+      // Sheet 1: Executive Summary
+      const exec = eng.createSheetBuilder('Executive Summary', {
+        fitToHeight: 1,
+        colWidths: [24, 18, 18, 16, 14, 18]
+      });
+      exec.addCover({ ...coverBase, spanCols: 6 });
+      exec.addKpiCards([
+        { label: 'Billed in Period', value: Number(fin.periodBilled) || 0, currency: true, theme: 'Blue' },
+        { label: 'Paid in Period', value: Number(fin.periodPaid) || 0, currency: true, theme: 'Green' },
+        { label: 'Closing Balance', value: Number(fin.closingBalance) || 0, currency: true, theme: fin.closingBalance > 0 ? 'Red' : 'Green' }
+      ], 2);
+      exec.addKpiCards([
+        { label: 'Monthly Rent', value: Number(tenant.rent || tenant.monthlyRent) || 0, currency: true, theme: 'Blue' },
+        { label: 'Security Deposit Held', value: Number(fin.securityDeposit) || 0, currency: true, theme: 'Purple' },
+        { label: 'Advance Balance', value: Number(fin.advanceRent) || 0, currency: true, theme: 'Orange' }
+      ], 2);
+
+      exec.addSectionHeading('Tenant Profile, Property & Utilities Summary', 6);
+      const profTbl = exec.addTable({
+        headers: [
+          { label: 'Profile Field' },
+          { label: 'Details', span: 2 },
+          { label: 'Charge Category', span: 2 },
+          { label: 'Amount (₹)', format: 'currency', sumFormula: false }
+        ],
+        rows: [
+          ['Tenant Name', tenant.name, 'Monthly Rent Billed', Number(fin.totalRentBilled) || 0],
+          ['Mobile / Phone', tenant.mobile || '—', 'Electricity Charges Billed', Number(fin.totalElecCharge) || 0],
+          ['Property & Room', `${property.name || '—'} • ${tenant.unitNumber || '—'}`, 'Water Charges Billed', Number(fin.totalWaterCharge) || 0],
+          ['Move-In Date', fmtDate(tenant.moveIn), 'Parking Charges Billed', Number(fin.totalParkingCharge) || 0],
+          ['Electric Meter', readings.meterNumber, 'Maintenance Charges', Number(fin.totalMaintenanceCharge) || 0],
+          ['Initial / Latest Meter', `${readings.initialMeter} → ${readings.latestMeter}`, 'Other Charges Billed', Number(fin.totalOtherCharges) || 0]
+        ],
+        autoFilter: false
+      });
+
+      const paidCnt = bills.filter(b => paymentStatusLabel(b) === 'PAID').length;
+      const partCnt = bills.filter(b => paymentStatusLabel(b) === 'PARTIAL').length;
+      const unpCnt = bills.filter(b => paymentStatusLabel(b) === 'UNPAID').length;
+      const statusEntries = [['Paid', paidCnt], ['Partial', partCnt], ['Unpaid', unpCnt]];
+      const nonZeroEntries = statusEntries.filter(x => x[1] > 0);
+      const statusChartRows = nonZeroEntries.length > 0 ? nonZeroEntries : statusEntries;
+      const stMini = exec.addTable({
+        headers: [
+          { label: 'Bill Status' },
+          { label: 'Bills Count', format: 'number' },
+          { label: 'Audit Scope Note', span: 4 }
+        ],
+        rows: statusChartRows.map(x => [x[0], x[1], `Filtered period bills (${bills.length} total)`]),
+        autoFilter: false
+      });
+
+      const chartRow = stMini.lastRow + 1;
+      exec.addChart({
+        type: 'bar',
+        currency: true,
+        title: 'Billed Charges Breakdown in Audit Period',
+        anchor: { col: 0, row: chartRow, colEnd: 3, rowEnd: chartRow + 13 },
+        categoriesRange: `'Executive Summary'!$D$${profTbl.dataStartRow}:$D$${profTbl.dataEndRow}`,
+        series: [{ name: 'Billed (₹)', valuesRange: `'Executive Summary'!$F$${profTbl.dataStartRow}:$F$${profTbl.dataEndRow}`, color: '2563EB' }]
+      });
+      exec.addChart({
+        type: 'doughnut',
+        currency: false,
+        title: 'Bills Payment Status Distribution',
+        anchor: { col: 3, row: chartRow, colEnd: 6, rowEnd: chartRow + 13 },
+        categoriesRange: `'Executive Summary'!$A$${stMini.dataStartRow}:$A$${stMini.dataEndRow}`,
+        series: [{ name: 'Bills', valuesRange: `'Executive Summary'!$B$${stMini.dataStartRow}:$B$${stMini.dataEndRow}` }],
+        sliceColors: ['10B981', 'F59E0B', 'EF4444'],
+        sliceCount: statusChartRows.length
+      });
+      exec.sheet.printArea = `A1:F${exec.getRow()}`;
+      sheets.push(exec);
+
+      // Sheet 2: Bills History
+      const sBills = eng.createSheetBuilder('Bills History', { colWidths: [8, 16, 14, 13, 13, 13, 13, 13, 13, 14, 14, 14, 14, 14] });
+      sBills.addCover({ ...coverBase, title: 'Bills History', spanCols: 14 });
+      sBills.addTable({
+        headers: [
+          { label: '#', format: 'number' }, { label: 'Bill Number' }, { label: 'Month' }, { label: 'Issue Date' }, { label: 'Due Date' },
+          { label: 'Rent (₹)', format: 'currency', sumFormula: true },
+          { label: 'Elec (₹)', format: 'currency', sumFormula: true },
+          { label: 'Water (₹)', format: 'currency', sumFormula: true },
+          { label: 'Parking/Maint (₹)', format: 'currency', sumFormula: true },
+          { label: 'Prev Due (₹)', format: 'currency' },
+          { label: 'Total (₹)', format: 'currency', sumFormula: true },
+          { label: 'Paid (₹)', format: 'currency', tone: 'green', sumFormula: true },
+          { label: 'Remaining (₹)', format: 'currency', tone: 'red', sumFormula: true },
+          { label: 'Status', format: 'status' }
+        ],
+        rows: bills.map((b, i) => [
+          i + 1, b.billNumber || '—', b.billingMonth || '—', formatDDMMYYYY(getBillDate(b)), formatDDMMYYYY(b.dueDate),
+          Number(b.rent) || 0, Number(b.electricityCharge) || 0, Number(b.waterCharge) || 0,
+          (Number(b.parkingCharge) || 0) + (Number(b.maintenanceCharge) || 0) + (Number(b.otherCharges) || 0),
+          Number(b.previousDue) || 0, Number(b.totalAmount) || 0, Number(b.paidAmount) || 0, Number(b.remainingAmount) || 0,
+          paymentStatusLabel(b)
+        ]),
+        totalsRow: bills.length > 0 ? ['TOTAL', `${bills.length} Bill(s)`, '', '', '', null, null, null, null, '', null, null, fin.totalOutstanding, ''] : null,
+        freezeHeader: true
+      });
+      sBills.sheet.printArea = `A1:N${sBills.getRow()}`;
+      sheets.push(sBills);
+
+      // Sheet 3: Payment History
+      const sPay = eng.createSheetBuilder('Payment History', { colWidths: [8, 14, 12, 16, 15, 20, 30, 15, 22] });
+      sPay.addCover({ ...coverBase, title: 'Payment History', spanCols: 9 });
+      sPay.addTable({
+        headers: [
+          { label: 'Txn #', format: 'number' }, { label: 'Date' }, { label: 'Time' },
+          { label: 'Amount (₹)', format: 'currency', tone: 'green', sumFormula: true },
+          { label: 'Mode' }, { label: 'Ref ID' }, { label: 'Allocated To', format: 'wrap' },
+          { label: 'Status', format: 'status' }, { label: 'Notes', format: 'wrap' }
+        ],
+        rows: payments.map((p, i) => {
+          const dateStr = getPaymentDate(p);
+          const timeStr = p.createdAt && p.createdAt.includes('T') ? p.createdAt.split('T')[1].slice(0, 5) : '—';
+          let allocDesc = '—';
+          if (Array.isArray(p.allocations) && p.allocations.length > 0) {
+            allocDesc = p.allocations.map(a => `${a.type === 'advance' ? 'Advance Rent' : (a.billNumber || a.billId)}: ₹${Number(a.amount).toLocaleString('en-IN')}`).join(', ');
+          } else if (p.billId) {
+            allocDesc = p.billId === 'advance' ? 'Advance Rent' : `Bill ${p.billId}`;
+          }
+          return [i + 1, fmtDate(dateStr), timeStr, Number(p.amount) || Number(p.amountPaid) || 0, paymentMethodLabel(p.paymentMethod || p.mode), p.transactionId || p.referenceId || '—', allocDesc, (p.status || 'approved').toUpperCase(), p.notes || p.remarks || '—'];
+        }),
+        totalsRow: payments.length > 0 ? ['TOTAL', `${payments.length} Txn(s)`, '', null, '', '', '', '', ''] : null,
+        freezeHeader: true
+      });
+      sPay.sheet.printArea = `A1:I${sPay.getRow()}`;
+      sheets.push(sPay);
+
+      // Sheet 4: Date-Wise Ledger
+      const sLed = eng.createSheetBuilder('Date-Wise Ledger', { colWidths: [8, 14, 10, 16, 18, 36, 16, 16, 18] });
+      sLed.addCover({ ...coverBase, title: 'Date-Wise Audit Ledger', spanCols: 9 });
+      sLed.addTable({
+        headers: [
+          { label: '#', format: 'number' }, { label: 'Date' }, { label: 'Time' }, { label: 'Entry Type' },
+          { label: 'Reference' }, { label: 'Description', format: 'wrap' },
+          { label: 'Debit (₹)', format: 'currency', sumFormula: true },
+          { label: 'Credit (₹)', format: 'currency', tone: 'green', sumFormula: true },
+          { label: 'Running Balance (₹)', format: 'currency' }
+        ],
+        rows: ledger.map((e, i) => [i + 1, fmtDate(e.date), e.time || '—', e.typeLabel, e.reference, e.description, e.debit > 0 ? e.debit : 0, e.credit > 0 ? e.credit : 0, e.balance]),
+        freezeHeader: true
+      });
+      sLed.sheet.printArea = `A1:I${sLed.getRow()}`;
+      sheets.push(sLed);
+
+      return { title: coverBase.title, sheets };
+    }
+
+    // Case B: Vacated Tenant Report
+    const { tenant, property, unit, settlement, bills, payments, summary: fin } = data;
+    const netAmtVal = Math.abs(Number(settlement.netSettlementAmount != null ? settlement.netSettlementAmount : settlement.finalAmount != null ? settlement.finalAmount : settlement.netAmount) || 0);
+    const dirVal = settlement.settlementDirection === 'payment_by_tenant' ? 'Payment Payable by Tenant' : settlement.settlementDirection === 'zero_balance' ? 'Fully Settled (Zero Balance)' : 'Refund Payable to Tenant';
+    const coverBase = {
+      brand: 'RENTORA PROPERTY MANAGEMENT',
+      title: `Vacated Tenant Historical & Settlement Report — ${tenant.name}`,
+      subtitle: `${property.name || 'Property'} • Unit ${tenant.unitNumber || '—'} • ${settlement.settlementNumber || ''}`,
+      scopeLabel: `${tenant.name} (${property.name || 'Property'})`,
+      periodLabel: `${fmtDate(tenant.moveIn)} → ${fmtDate(tenant.moveOut)}`,
+      generatedAt: genTime
+    };
+
+    const exec = eng.createSheetBuilder('Executive Summary', {
+      fitToHeight: 1,
+      colWidths: [24, 18, 18, 16, 14, 18]
+    });
+    exec.addCover({ ...coverBase, spanCols: 6 });
+    exec.addKpiCards([
+      { label: 'Total Amount Billed', value: Number(fin.totalBilled) || 0, currency: true, theme: 'Blue' },
+      { label: 'Total Amount Paid', value: Number(fin.totalPaid) || 0, currency: true, theme: 'Green' },
+      { label: 'Net Settlement', value: netAmtVal, currency: true, theme: 'Purple' }
+    ], 2);
+    exec.addSectionHeading('Settlement & Tenancy Summary', 6);
+    const setTbl = exec.addTable({
+      headers: [
+        { label: 'Settlement Item' },
+        { label: 'Value', span: 2 },
+        { label: 'Charge / Fund Breakdown', span: 2 },
+        { label: 'Amount (₹)', format: 'currency' }
+      ],
+      rows: [
+        ['Tenant Name & Mobile', `${tenant.name} (${tenant.mobile || '—'})`, 'Extra Stay Rent', Number(settlement.extraStayRent ?? settlement.extraStayAmount) || 0],
+        ['Settlement Number', settlement.settlementNumber || '—', 'Final Electricity Charge', Number(settlement.elecCharge ?? settlement.electricityCharge) || 0],
+        ['Move-In / Move-Out', `${fmtDate(tenant.moveIn)} → ${fmtDate(tenant.moveOut)}`, 'Previous Outstanding Dues', Number(settlement.outstandingBillsBalance) || 0],
+        ['Payment Direction', dirVal, 'Total Final Charges', Number(settlement.totalCharges) || 0],
+        ['Settlement Status', getSettlementStatusLabel(settlement), 'Advance + Deposit Adjusted', (Number(settlement.advanceAdjusted ?? settlement.advanceRentAdjusted) || 0) + (Number(settlement.depositDeducted ?? settlement.securityDepositAdjusted) || 0)]
+      ],
+      autoFilter: false
+    });
+    const chartRow = setTbl.lastRow + 1;
+    exec.addChart({
+      type: 'bar',
+      currency: true,
+      title: 'Final Settlement Charges vs Adjustments',
+      anchor: { col: 0, row: chartRow, colEnd: 6, rowEnd: chartRow + 13 },
+      categoriesRange: `'Executive Summary'!$D$${setTbl.dataStartRow}:$D$${setTbl.dataEndRow}`,
+      series: [{ name: 'Amount (₹)', valuesRange: `'Executive Summary'!$F$${setTbl.dataStartRow}:$F$${setTbl.dataEndRow}`, color: '4F46E5' }]
+    });
+    exec.sheet.printArea = `A1:F${exec.getRow()}`;
+    sheets.push(exec);
+
+    const sBills = eng.createSheetBuilder('Bills History', { colWidths: [8, 16, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14] });
+    sBills.addCover({ ...coverBase, title: 'Bills History', spanCols: 14 });
+    sBills.addTable({
+      headers: [
+        { label: '#', format: 'number' }, { label: 'Bill Number' }, { label: 'Month' }, { label: 'Issue Date' }, { label: 'Due Date' },
+        { label: 'Rent (₹)', format: 'currency', sumFormula: true }, { label: 'Elec (₹)', format: 'currency', sumFormula: true },
+        { label: 'Water (₹)', format: 'currency', sumFormula: true }, { label: 'Other (₹)', format: 'currency', sumFormula: true },
+        { label: 'Prev Due (₹)', format: 'currency' }, { label: 'Total (₹)', format: 'currency', sumFormula: true },
+        { label: 'Paid (₹)', format: 'currency', tone: 'green', sumFormula: true },
+        { label: 'Remaining (₹)', format: 'currency', tone: 'red', sumFormula: true }, { label: 'Status', format: 'status' }
+      ],
+      rows: bills.map((b, i) => [
+        i + 1, b.billNumber || '—', b.billingMonth || '—', formatDDMMYYYY(b.createdAt || getBillDate(b)), formatDDMMYYYY(b.dueDate),
+        Number(b.rent) || 0, Number(b.electricityCharge) || 0, Number(b.waterCharge) || 0,
+        (Number(b.parkingCharge) || 0) + (Number(b.maintenanceCharge) || 0) + (Number(b.otherCharges) || 0),
+        Number(b.previousDue) || 0, Number(b.totalAmount) || 0, Number(b.paidAmount) || 0, Number(b.remainingAmount) || 0, paymentStatusLabel(b)
+      ]),
+      totalsRow: bills.length > 0 ? ['TOTAL', `${bills.length} Bill(s)`, '', '', '', null, null, null, null, '', fin.totalBilled, fin.totalPaid, fin.totalOutstanding, ''] : null,
+      freezeHeader: true
+    });
+    sBills.sheet.printArea = `A1:N${sBills.getRow()}`;
+    sheets.push(sBills);
+
+    const sPay = eng.createSheetBuilder('Payment History', { colWidths: [8, 14, 12, 16, 15, 20, 28, 16] });
+    sPay.addCover({ ...coverBase, title: 'Payment History', spanCols: 8 });
+    sPay.addTable({
+      headers: [
+        { label: 'Txn #', format: 'number' }, { label: 'Date' }, { label: 'Time' },
+        { label: 'Amount (₹)', format: 'currency', tone: 'green', sumFormula: true },
+        { label: 'Mode' }, { label: 'Ref ID' }, { label: 'Bill / Allocation', format: 'wrap' }, { label: 'Status', format: 'status' }
+      ],
+      rows: payments.map((p, i) => [
+        i + 1, fmtDate(p.paymentDate || (p.createdAt ? p.createdAt.split('T')[0] : '')),
+        p.createdAt ? (p.createdAt.split('T')[1]?.slice(0, 5) || '—') : '—',
+        Number(p.amount) || Number(p.amountPaid) || 0,
+        paymentMethodLabel(p.paymentMethod || p.mode), p.transactionId || p.referenceId || '—',
+        p.billId || 'Direct Payment', (p.status || 'approved').toUpperCase()
+      ]),
+      totalsRow: payments.length > 0 ? ['TOTAL', `${payments.length} Txn(s)`, '', null, '', '', '', ''] : null,
+      freezeHeader: true
+    });
+    sPay.sheet.printArea = `A1:H${sPay.getRow()}`;
+    sheets.push(sPay);
+
+    return { title: coverBase.title, sheets };
+  };
+
   // ── Excel Generation (Tenant Historical) ────────────────────────────────────
   window.downloadTenantExcel = function () {
     if (!_currentReportTenantId) { alert('Please select a tenant first.'); return; }
@@ -3263,13 +3872,22 @@
     const data = assembleReportData(_currentReportTenantId, _currentReportType, _currentStartDate, _currentEndDate);
     if (data.error) { alert(data.message); return; }
 
+    if (window.RentoraExcelEngine) {
+      const safeTenantName = data.tenant.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const prefix = data.reportType === 'active' ? 'Rentora_ActiveTenantReport' : 'Rentora_TenantReport';
+      const filename = `${prefix}_${safeTenantName}_${data.tenant.id}.xlsx`;
+      const spec = window.buildTenantPremiumExcelSpec(data, window.RentoraExcelEngine);
+      window.RentoraExcelEngine.exportWorkbook(spec, filename);
+      return;
+    }
+
     if (typeof XLSX === 'undefined') {
       alert('Excel library not loaded. Please check your internet connection and try again.');
       return;
     }
 
     // =========================================================================
-    // EXCEL CASE A: ACTIVE TENANT HISTORICAL REPORT
+    // EXCEL CASE A: ACTIVE TENANT HISTORICAL REPORT (Legacy SheetJS Fallback)
     // =========================================================================
     if (data.reportType === 'active') {
       const { tenant, property, unit, readings, bills, payments, ledger, summary: fin, startDate, endDate } = data;
