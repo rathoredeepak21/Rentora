@@ -1075,12 +1075,16 @@
     overlay.className = 'modal-overlay active';
     overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
     overlay.innerHTML = `
-      <div class="modal-card" role="dialog" aria-modal="true" style="background:#FFFFFF;border-radius:16px;max-width:560px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px rgba(15,23,42,0.28);padding:22px;">
+      <div class="modal-card pg-dynamic-modal-card" data-theme="light" role="dialog" aria-modal="true" style="background:#FFFFFF;color:#0F172A;border-radius:16px;max-width:580px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px rgba(15,23,42,0.28);padding:22px;">
+        <style>
+          .pg-dynamic-modal-card .form-control { background:#FFFFFF !important; color:#0F172A !important; border:1.5px solid #CBD5E1 !important; }
+          .pg-dynamic-modal-card .form-label { color:#334155 !important; font-weight:600; }
+        </style>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;border-bottom:1px solid #E2E8F0;padding-bottom:10px;">
           <h3 style="margin:0;font-size:1.08rem;font-weight:800;color:#0F172A;">${title}</h3>
           <button type="button" aria-label="Close modal" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:#64748B;" onclick="closePgDynamicModal('${esc(modalId)}')">×</button>
         </div>
-        <div>${bodyHtml}</div>
+        <div style="color:#0F172A;">${bodyHtml}</div>
         ${footerHtml ? `<div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:18px;padding-top:12px;border-top:1px solid #E2E8F0;">${footerHtml}</div>` : ''}
       </div>
     `;
@@ -1995,6 +1999,73 @@
           ${renderPgTenantTableMarkup(filteredTenants)}
         </div>
       </div>
+
+      ${(() => {
+        const vacates = typeof svc().getPgVacateHistory === 'function' ? svc().getPgVacateHistory(resolvedPgFilter) : [];
+        return `
+          <div class="pg-card" id="pgVacateHistorySection" style="margin-top:18px;">
+            <div class="pg-payment-box-header" style="margin-bottom:12px;">
+              <div>
+                <div class="pg-card-title">Vacate &amp; Checkout History (${vacates.length})</div>
+                <div style="font-size:0.8rem;color:#64748B;">Historical tenant checkouts, final prorated rent, advance/deposit settlements, and freed beds.</div>
+              </div>
+            </div>
+            ${vacates.length === 0 ? `<div class="pg-empty-box">No bed checkouts recorded yet for the selected filter.</div>` : `
+              <div class="pg-table-wrap">
+                <table class="pg-table">
+                  <thead>
+                    <tr>
+                      <th>Checkout Ref</th>
+                      <th>Tenant</th>
+                      <th>PG • Room • Bed</th>
+                      <th>Stay Period</th>
+                      <th>Reason</th>
+                      <th>Final Settlement</th>
+                      <th style="text-align:right;">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${vacates.map(v => {
+                      const sb = v.settlementBreakdown || {};
+                      const netLabel = v.totalRefundedAmount > 0
+                        ? `Refunded ${formatInr(v.totalRefundedAmount)}`
+                        : v.collectedAmount > 0
+                          ? `Collected ${formatInr(v.collectedAmount)}`
+                          : v.pendingBalanceAfterCheckout > 0
+                            ? `Pending ${formatInr(v.pendingBalanceAfterCheckout)}`
+                            : `Settled (₹0)`;
+                      return `
+                        <tr>
+                          <td><strong style="font-family:monospace;">${esc(v.vacateNumber || v.id)}</strong></td>
+                          <td>
+                            <div style="font-weight:700;color:#0F172A;cursor:pointer;" onclick="openPgTenantProfile('${esc(v.pgTenantId)}')">${esc(v.tenantName)}</div>
+                            <div style="font-size:0.75rem;color:#64748B;">${esc(v.tenantMobile || '—')}</div>
+                          </td>
+                          <td>
+                            <div style="font-weight:600;">${esc(v.pgName)}</div>
+                            <div style="font-size:0.75rem;color:#4F46E5;">Room ${esc(v.roomNumber)} • ${esc(v.bedNumber)}</div>
+                          </td>
+                          <td>
+                            <div style="font-size:0.8rem;">${esc(v.moveInDate || '—')} → <strong>${esc(v.vacatingDate)}</strong></div>
+                            <div style="font-size:0.73rem;color:#64748B;">Final Month Rent: ${formatInr(sb.currentMonthRentDue ?? v.proratedCurrentMonthRent)}</div>
+                          </td>
+                          <td style="font-size:0.8rem;max-width:180px;">${esc(v.reason || '—')}</td>
+                          <td>
+                            <span class="pg-status-badge ${v.pendingBalanceAfterCheckout > 0 ? 'pg-status-partial' : 'pg-status-paid'}">${esc(netLabel)}</span>
+                          </td>
+                          <td style="text-align:right;">
+                            <button type="button" class="pg-btn pg-btn-secondary" style="padding:5px 10px;font-size:0.78rem;" onclick="openPgVacateDetailsModal('${esc(v.id)}')">View Details</button>
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+        `;
+      })()}
     `;
   }
 
@@ -3314,7 +3385,12 @@
         case 'transfer_additional_advance':
           return `<span class="pg-status-badge pg-status-paid">Transfer Advance</span>`;
         case 'transfer_advance_refund':
+        case 'advance_rent_refund':
           return `<span class="pg-status-badge pg-status-partial">Advance Refund</span>`;
+        case 'security_deposit_refund':
+          return `<span class="pg-status-badge pg-badge-purple">Deposit Refund</span>`;
+        case 'checkout_due_collection':
+          return `<span class="pg-status-badge pg-badge-indigo">Checkout Collection</span>`;
         case 'transfer_adjustment':
           return `<span class="pg-status-badge pg-status-partial">Transfer Adj.</span>`;
         default:
@@ -3376,21 +3452,41 @@
       `;
     }
 
+    const isVacated = String(tenant.status || 'active').toLowerCase() === 'vacated';
+    const vacateRecord = typeof svc().getPgTenantVacateRecord === 'function' ? svc().getPgTenantVacateRecord(tenant.id) : null;
+
     container.innerHTML = `
       <div class="pg-panel-header">
         <div>
           <button type="button" class="pg-btn pg-btn-secondary" style="margin-bottom:8px;" onclick="backToPgTenantList()">← Back to Tenant Directory</button>
-          <div class="pg-panel-title">${esc(tenant.name)}</div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="pg-panel-title">${esc(tenant.name)}</div>
+            ${isVacated ? `<span class="pg-status-badge pg-status-pending">Vacated${tenant.vacatingDate ? ` (${esc(tenant.vacatingDate)})` : ''}</span>` : ''}
+          </div>
           <div class="pg-panel-sub">${esc(tenant.pgName || (pg ? pg.name : 'PG'))} • Room ${esc(tenant.roomNumber || (room ? room.roomNumber : '—'))} (${esc(tenant.floor || (room ? room.floor : '1st Floor'))}) • ${esc(tenant.bedNumber || (bed ? bed.bedNumber : '—'))}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${(!tenant.status || tenant.status === 'active') ? `<button type="button" class="pg-btn pg-btn-secondary" onclick="openPgBedTransferForTenant('${esc(tenant.id)}')">⇄ Transfer Bed</button>` : ''}
+          ${(!isVacated && tenant.bedId) ? `<button type="button" id="pgBtnVacateBed" class="pg-btn pg-btn-danger" onclick="openPgVacateBedModal('${esc(tenant.id)}')">Vacate Bed</button>` : ''}
+          ${(!isVacated && tenant.bedId) ? `<button type="button" class="pg-btn pg-btn-secondary" onclick="openPgBedTransferForTenant('${esc(tenant.id)}')">⇄ Transfer Bed</button>` : ''}
           <button type="button" class="pg-btn pg-btn-secondary" onclick="openPgTenantBillingHistory('${esc(tenant.id)}')">Monthly Billing History</button>
           <button type="button" class="pg-btn pg-btn-secondary" onclick="openPgEditTenantModal('${esc(tenant.id)}')">Edit Details</button>
-          <button type="button" class="pg-btn pg-btn-primary" onclick="openPgRecordPaymentModal('${esc(tenant.id)}', 'advance_rent')">+ Record Advance Rent</button>
-          <button type="button" class="pg-btn pg-btn-secondary" onclick="openPgRecordPaymentModal('${esc(tenant.id)}', 'security_deposit')">+ Record Deposit</button>
+          ${!isVacated ? `<button type="button" class="pg-btn pg-btn-primary" onclick="openPgRecordPaymentModal('${esc(tenant.id)}', 'advance_rent')">+ Record Advance Rent</button>` : ''}
+          ${!isVacated ? `<button type="button" class="pg-btn pg-btn-secondary" onclick="openPgRecordPaymentModal('${esc(tenant.id)}', 'security_deposit')">+ Record Deposit</button>` : ''}
         </div>
       </div>
+
+      ${vacateRecord ? `
+        <div class="pg-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:800;color:#0F172A;">Checkout Completed — ${esc(vacateRecord.vacateNumber || vacateRecord.id)}</div>
+            <div style="font-size:0.82rem;color:#475569;margin-top:2px;">
+              Vacated on <strong>${esc(vacateRecord.vacatingDate)}</strong> • Reason: ${esc(vacateRecord.reason || '—')} •
+              ${vacateRecord.totalRefundedAmount > 0 ? `Refunded ${formatInr(vacateRecord.totalRefundedAmount)}` : vacateRecord.collectedAmount > 0 ? `Collected ${formatInr(vacateRecord.collectedAmount)}` : 'Settled'}
+            </div>
+          </div>
+          <button type="button" class="pg-btn pg-btn-secondary" onclick="openPgVacateDetailsModal('${esc(vacateRecord.id)}')">View Checkout Settlement</button>
+        </div>
+      ` : ''}
 
       <div class="pg-profile-grid">
         <div class="pg-profile-section">
@@ -3417,7 +3513,7 @@
             <div class="pg-profile-kv"><span>Room &amp; Floor</span><strong>Room ${esc(tenant.roomNumber || '—')} (${esc(tenant.floor || (room ? room.floor : '—'))})</strong></div>
             <div class="pg-profile-kv"><span>Sharing Type</span><strong>${esc(tenant.sharingType || (room ? room.sharingName || room.sharingType : '—'))}</strong></div>
             <div class="pg-profile-kv"><span>Food Preference</span><strong>${esc(tenant.foodPreference || 'Not Specified')}</strong></div>
-            <div class="pg-profile-kv"><span>Allocated Bed</span><strong>${esc(tenant.bedNumber || (bed ? bed.bedNumber : '—'))} (Occupied)</strong></div>
+            <div class="pg-profile-kv"><span>Allocated Bed</span><strong>${esc(tenant.bedNumber || (bed ? bed.bedNumber : '—'))} (${isVacated ? 'Vacated' : 'Occupied'})</strong></div>
             <div class="pg-profile-kv"><span>Applicable Monthly Rent</span><strong style="color:#4F46E5;font-size:1.05rem;">${formatInr(tenant.applicableMonthlyRent ?? tenant.monthlyRent)}/mo</strong></div>
             <div class="pg-profile-kv"><span>Electricity Plan</span><strong>${esc(tenant.electricityPlan || 'Included in Monthly Rent')}</strong></div>
             <div class="pg-profile-kv"><span>Outstanding Dues</span><strong style="color:${outstandingDues > 0 ? '#DC2626' : '#16A34A'};font-size:1.02rem;">${formatInr(outstandingDues)}</strong></div>
@@ -3675,6 +3771,322 @@
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Confirm Reset Password'; }
     }
+  };
+
+  // =========================================================================
+  // PG BED VACATE / CHECKOUT MODAL & DETAILS
+  // =========================================================================
+  let _pgVacateModalState = null;
+
+  window.openPgVacateBedModal = function (pgTenantId) {
+    const profile = typeof svc().getHydratedPgTenantProfile === 'function'
+      ? svc().getHydratedPgTenantProfile(pgTenantId)
+      : (svc().state.pgTenants || []).find(t => t.id === pgTenantId);
+    if (!profile) return;
+
+    const elecType = String(profile.electricityBillType || (profile.pg && profile.pg.electricityBillType) || 'included').toLowerCase();
+    const isMeteredElec = elecType === 'metered' || elecType === 'per_unit' || elecType === 'unit' ||
+      Number(profile.electricityRatePerUnit ?? (profile.pg && profile.pg.electricityRatePerUnit) ?? 0) > 0;
+
+    _pgVacateModalState = {
+      pgTenantId: profile.id,
+      tenantName: profile.name,
+      pgName: profile.pgName,
+      roomNumber: profile.roomNumber,
+      bedNumber: profile.bedNumber,
+      moveInDate: profile.moveInDate || '',
+      isMeteredElec,
+      initialElecReading: profile.initialElectricityReading ?? profile.initialMeterReading ?? 0,
+      step: 'form', // 'form' | 'confirm'
+      vacatingDate: todayIsoDate(),
+      reason: '',
+      finalElectricityReading: '',
+      finalWaterReading: '',
+      waterCharge: 0,
+      otherCharges: 0,
+      electricityChargeOverride: '',
+      ownerNotes: '',
+      adjustDepositAgainstDues: true,
+      settlementAction: '',
+      paymentMethod: 'UPI',
+      transactionReference: '',
+      refundAmount: '',
+      collectedAmount: '',
+      allowPartialCollection: false,
+      carryForwardExcessAsCredit: false
+    };
+
+    renderPgVacateModal();
+  };
+
+  function computePgVacateModalPreview() {
+    if (!_pgVacateModalState) return null;
+    const s = _pgVacateModalState;
+    try {
+      return {
+        preview: svc().previewPgTenantVacateSettlement({
+          pgTenantId: s.pgTenantId,
+          vacatingDate: s.vacatingDate,
+          finalElectricityReading: s.finalElectricityReading,
+          finalWaterReading: s.finalWaterReading,
+          waterCharge: s.waterCharge,
+          otherCharges: s.otherCharges,
+          electricityCharge: s.electricityChargeOverride,
+          adjustDepositAgainstDues: s.adjustDepositAgainstDues
+        }),
+        error: null
+      };
+    } catch (err) {
+      return { preview: null, error: err.message || 'Invalid checkout details.' };
+    }
+  }
+
+  function renderPgVacateModal() {
+    if (!_pgVacateModalState) return;
+    const s = _pgVacateModalState;
+    const { preview, error } = computePgVacateModalPreview();
+
+    if (preview && !s.settlementAction) {
+      s.settlementAction = preview.netDueFromTenant > 0 ? 'collect' : (preview.totalRefundableToTenant > 0 ? 'refund' : 'adjust');
+    }
+
+    const breakdownHtml = error
+      ? `<div class="pg-alert-banner pg-alert-error" style="margin-top:10px;">${esc(error)}</div>`
+      : `
+        <div style="margin-top:12px;padding:12px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;">
+          <div style="font-size:0.8rem;font-weight:800;color:#0F172A;margin-bottom:8px;">Final Settlement Breakdown (${preview.rentBreakdown.occupiedDays}/${preview.rentBreakdown.totalDaysInMonth} days in ${esc(preview.vacatingMonth)})</div>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:5px 12px;font-size:0.82rem;">
+            <span>Previous Outstanding Bills</span><strong>${formatInr(preview.previousBillsDue)}</strong>
+            <span>Current Month Rent (${preview.currentMonthAlreadyBilled ? 'Remaining on Bill' : 'Prorated'})</span><strong>${formatInr(preview.currentMonthRentDue)}</strong>
+            ${preview.pendingTransferAdjustmentCharge > 0 ? `<span>Pending Transfer Pro-Rata Charge</span><strong>${formatInr(preview.pendingTransferAdjustmentCharge)}</strong>` : ''}
+            <span>Electricity Charge</span><strong>${formatInr(preview.electricityCharge)}</strong>
+            <span>Water &amp; Other Charges</span><strong>${formatInr(preview.waterCharge + preview.otherCharges)}</strong>
+            <span style="border-top:1px solid #CBD5E1;padding-top:4px;font-weight:700;">Total Gross Dues</span><strong style="border-top:1px solid #CBD5E1;padding-top:4px;">${formatInr(preview.totalGrossDues)}</strong>
+            <span style="color:#15803D;">Standing Advance + Credits${preview.currentMonthOverbillCredit > 0 ? ' + Overbill Credit' : ''}</span><strong style="color:#15803D;">-${formatInr(preview.advanceAndCreditsAppliedToDues)}</strong>
+            <span style="color:#4F46E5;">Security Deposit Held: ${formatInr(preview.securityDepositHeld)}</span>
+            <strong style="color:#4F46E5;">Adjusted: -${formatInr(preview.depositAdjustedToDues)}</strong>
+          </div>
+          <div style="margin-top:10px;padding-top:8px;border-top:1.5px solid #CBD5E1;display:flex;justify-content:space-between;align-items:center;font-size:0.94rem;">
+            ${preview.netDueFromTenant > 0
+              ? `<strong style="color:#DC2626;">Net Payable by Tenant</strong><strong style="color:#DC2626;font-size:1.05rem;">${formatInr(preview.netDueFromTenant)}</strong>`
+              : preview.totalRefundableToTenant > 0
+                ? `<strong style="color:#16A34A;">Net Refundable to Tenant (Adv ${formatInr(preview.refundableAdvanceBalance)} + Dep ${formatInr(preview.refundableDepositBalance)})</strong><strong style="color:#16A34A;font-size:1.05rem;">${formatInr(preview.totalRefundableToTenant)}</strong>`
+                : `<strong style="color:#0F172A;">Net Balance</strong><strong style="color:#16A34A;">₹0 (Settled)</strong>`}
+          </div>
+        </div>
+      `;
+
+    let bodyHtml = '';
+    let footerHtml = '';
+
+    if (s.step === 'confirm' && preview) {
+      const actionLabel = s.settlementAction === 'refund'
+        ? `Refund ${formatInr(s.refundAmount || preview.totalRefundableToTenant)}`
+        : s.settlementAction === 'collect'
+          ? `Collect ${formatInr(s.collectedAmount || preview.netDueFromTenant)}`
+          : (s.carryForwardExcessAsCredit ? `Adjust & Carry Forward Credit ${formatInr(preview.totalRefundableToTenant)}` : 'Adjust & Settle');
+
+      bodyHtml = `
+        <div class="pg-alert-banner pg-alert-info" style="margin-bottom:12px;">
+          Please review and confirm final checkout for <strong>${esc(s.tenantName)}</strong>. This atomically marks <strong>${esc(s.bedNumber)}</strong> as VACANT while preserving all historical bills, payments, and Tenant App access.
+        </div>
+        <div class="pg-profile-kv-grid">
+          <div class="pg-profile-kv"><span>Tenant</span><strong>${esc(s.tenantName)}</strong></div>
+          <div class="pg-profile-kv"><span>PG • Room • Bed</span><strong>${esc(s.pgName)} • Rm ${esc(s.roomNumber)} • ${esc(s.bedNumber)}</strong></div>
+          <div class="pg-profile-kv"><span>Vacating Date</span><strong>${esc(s.vacatingDate)}</strong></div>
+          <div class="pg-profile-kv"><span>Prorated Final Rent</span><strong>${formatInr(preview.rentBreakdown.proratedCurrentMonthRent)}</strong></div>
+          <div class="pg-profile-kv"><span>Pending Previous Dues</span><strong>${formatInr(preview.previousBillsDue)}</strong></div>
+          <div class="pg-profile-kv"><span>Advance Applied / Refund</span><strong>${formatInr(preview.advanceAndCreditsAppliedToDues)} / ${formatInr(preview.refundableAdvanceBalance)}</strong></div>
+          <div class="pg-profile-kv"><span>Deposit Adjusted / Refund</span><strong>${formatInr(preview.depositAdjustedToDues)} / ${formatInr(preview.refundableDepositBalance)}</strong></div>
+          <div class="pg-profile-kv"><span>Net Settlement Action</span><strong style="color:#4F46E5;">${esc(actionLabel)}</strong></div>
+        </div>
+      `;
+      footerHtml = `
+        <button type="button" class="pg-btn pg-btn-secondary" onclick="setPgVacateStep('form')">← Back to Edit</button>
+        <button type="button" id="pgBtnConfirmVacateBed" class="pg-btn pg-btn-danger" onclick="confirmPgTenantVacate()">Confirm &amp; Vacate Bed</button>
+      `;
+    } else {
+      const showRefInput = s.paymentMethod !== 'Cash' && ((preview && (preview.netDueFromTenant > 0 || (preview.totalRefundableToTenant > 0 && !s.carryForwardExcessAsCredit))));
+      const isUpiRequired = s.paymentMethod === 'UPI';
+
+      bodyHtml = `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgVacateDate">Vacating Date <span style="color:#EF4444;">*</span></label>
+              <input type="date" id="pgVacateDate" class="form-control" value="${esc(s.vacatingDate)}" ${s.moveInDate ? `min="${esc(s.moveInDate)}"` : ''} onchange="updatePgVacateField('vacatingDate', this.value, true)">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgVacateReason">Reason for Leaving <span style="color:#EF4444;">*</span></label>
+              <input type="text" id="pgVacateReason" class="form-control" placeholder="e.g., Job relocation, Course completed" value="${esc(s.reason)}" oninput="updatePgVacateField('reason', this.value, false)">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgVacateElecReading">Final Electricity Reading ${s.isMeteredElec ? `(Initial: ${s.initialElecReading})` : '(Optional)'}</label>
+              <input type="number" id="pgVacateElecReading" class="form-control" min="0" step="1" placeholder="Meter reading" value="${esc(s.finalElectricityReading)}" onchange="updatePgVacateField('finalElectricityReading', this.value, true)">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgVacateWaterReading">Final Water Reading (Optional)</label>
+              <input type="number" id="pgVacateWaterReading" class="form-control" min="0" step="1" placeholder="Meter reading" value="${esc(s.finalWaterReading)}" onchange="updatePgVacateField('finalWaterReading', this.value, true)">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="pgVacateWaterCharge">Water Charge (₹)</label>
+              <input type="number" id="pgVacateWaterCharge" class="form-control" min="0" step="1" value="${esc(s.waterCharge)}" onchange="updatePgVacateField('waterCharge', this.value, true)">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pgVacateOtherCharge">Other Charges (₹)</label>
+              <input type="number" id="pgVacateOtherCharge" class="form-control" min="0" step="1" value="${esc(s.otherCharges)}" onchange="updatePgVacateField('otherCharges', this.value, true)">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="pgVacateNotes">Owner Notes (Optional)</label>
+            <input type="text" id="pgVacateNotes" class="form-control" placeholder="Room inspection / key handover notes" value="${esc(s.ownerNotes)}" oninput="updatePgVacateField('ownerNotes', this.value, false)">
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.82rem;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="pgVacateAdjustDeposit" ${s.adjustDepositAgainstDues ? 'checked' : ''} onchange="updatePgVacateField('adjustDepositAgainstDues', this.checked, true)">
+            Explicitly allow Security Deposit adjustment against unpaid checkout dues
+          </label>
+
+          ${breakdownHtml}
+
+          ${preview ? `
+            <div class="form-row" style="margin-top:4px;">
+              <div class="form-group">
+                <label class="form-label" for="pgVacateAction">Settlement Option</label>
+                <select id="pgVacateAction" class="form-control" onchange="updatePgVacateField('settlementAction', this.value, true)">
+                  ${preview.totalRefundableToTenant > 0 ? `<option value="refund" ${s.settlementAction === 'refund' ? 'selected' : ''}>A. Refund to Tenant (${formatInr(preview.totalRefundableToTenant)})</option>` : ''}
+                  <option value="adjust" ${s.settlementAction === 'adjust' ? 'selected' : ''}>B. Adjust &amp; Settle Balances</option>
+                  ${preview.netDueFromTenant > 0 ? `<option value="collect" ${s.settlementAction === 'collect' ? 'selected' : ''}>C. Collect Outstanding (${formatInr(preview.netDueFromTenant)})</option>` : ''}
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="pgVacatePayMethod">Payment Method</label>
+                <select id="pgVacatePayMethod" class="form-control" onchange="updatePgVacateField('paymentMethod', this.value, true)">
+                  <option value="UPI" ${s.paymentMethod === 'UPI' ? 'selected' : ''}>UPI</option>
+                  <option value="Cash" ${s.paymentMethod === 'Cash' ? 'selected' : ''}>Cash</option>
+                  <option value="Bank Transfer" ${s.paymentMethod === 'Bank Transfer' ? 'selected' : ''}>Bank Transfer</option>
+                  <option value="Other" ${s.paymentMethod === 'Other' ? 'selected' : ''}>Other</option>
+                </select>
+              </div>
+            </div>
+            ${showRefInput ? `
+              <div class="form-group">
+                <label class="form-label" for="pgVacateTxnRef">${isUpiRequired ? 'UPI Transaction ID / UTR <span style="color:#EF4444;">*</span>' : 'Transaction Reference (Optional)'}</label>
+                <input type="text" id="pgVacateTxnRef" class="form-control" placeholder="${isUpiRequired ? 'Enter mandatory UPI UTR' : 'Optional reference'}" value="${esc(s.transactionReference)}" oninput="updatePgVacateField('transactionReference', this.value, false)">
+              </div>
+            ` : ''}
+          ` : ''}
+        </div>
+      `;
+      footerHtml = `
+        <button type="button" class="pg-btn pg-btn-secondary" onclick="closePgDynamicModal('modalPgVacateBed')">Cancel</button>
+        <button type="button" id="pgBtnReviewVacate" class="pg-btn pg-btn-primary" ${error ? 'disabled' : ''} onclick="setPgVacateStep('confirm')">Review Checkout Summary →</button>
+      `;
+    }
+
+    openPgDynamicModal(
+      'modalPgVacateBed',
+      `Vacate Bed &amp; Checkout — ${esc(s.tenantName)}`,
+      bodyHtml,
+      footerHtml
+    );
+  }
+
+  window.updatePgVacateField = function (field, value, rerender) {
+    if (!_pgVacateModalState) return;
+    _pgVacateModalState[field] = value;
+    if (rerender) renderPgVacateModal();
+  };
+
+  window.setPgVacateStep = function (nextStep) {
+    if (!_pgVacateModalState) return;
+    if (nextStep === 'confirm') {
+      if (!String(_pgVacateModalState.reason || '').trim()) {
+        toast('Please enter Reason for Leaving before proceeding.', 'error');
+        return;
+      }
+      const { preview, error } = computePgVacateModalPreview();
+      if (error || !preview) {
+        toast(error || 'Invalid checkout details.', 'error');
+        return;
+      }
+      if ((preview.netDueFromTenant > 0 || (preview.totalRefundableToTenant > 0 && !_pgVacateModalState.carryForwardExcessAsCredit)) &&
+          _pgVacateModalState.paymentMethod === 'UPI' && !String(_pgVacateModalState.transactionReference || '').trim()) {
+        toast('UPI Transaction ID / UTR is mandatory for UPI checkout settlement.', 'error');
+        return;
+      }
+    }
+    _pgVacateModalState.step = nextStep;
+    renderPgVacateModal();
+  };
+
+  window.confirmPgTenantVacate = async function () {
+    if (!_pgVacateModalState) return;
+    const s = _pgVacateModalState;
+    const btn = document.getElementById('pgBtnConfirmVacateBed');
+    if (btn) { btn.disabled = true; btn.textContent = 'Processing Checkout...'; }
+    try {
+      const res = await svc().executePgTenantVacate({
+        pgTenantId: s.pgTenantId,
+        vacatingDate: s.vacatingDate,
+        reason: s.reason,
+        ownerNotes: s.ownerNotes,
+        finalElectricityReading: s.finalElectricityReading,
+        finalWaterReading: s.finalWaterReading,
+        waterCharge: s.waterCharge,
+        otherCharges: s.otherCharges,
+        electricityCharge: s.electricityChargeOverride,
+        adjustDepositAgainstDues: s.adjustDepositAgainstDues,
+        settlementAction: s.settlementAction,
+        paymentMethod: s.paymentMethod,
+        transactionReference: s.transactionReference,
+        allowPartialCollection: s.allowPartialCollection,
+        carryForwardExcessAsCredit: s.carryForwardExcessAsCredit
+      });
+      _pgVacateModalState = null;
+      closePgDynamicModal('modalPgVacateBed');
+      toast(`Checkout completed (${res.vacateRecord.vacateNumber}). ${res.bed.bedNumber} is now Vacant!`, 'success');
+      renderPgTenantsPanel();
+    } catch (err) {
+      toast(err.message || 'Checkout failed', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Vacate Bed'; }
+    }
+  };
+
+  window.openPgVacateDetailsModal = function (vacateId) {
+    const rec = (svc().state.pgVacates || []).find(v => v.id === vacateId);
+    if (!rec) return;
+    const sb = rec.settlementBreakdown || {};
+    openPgDynamicModal(
+      'modalPgVacateDetails',
+      `Checkout Settlement — ${esc(rec.vacateNumber || rec.id)}`,
+      `
+        <div class="pg-profile-kv-grid" style="margin-bottom:12px;">
+          <div class="pg-profile-kv"><span>Tenant</span><strong>${esc(rec.tenantName)}</strong></div>
+          <div class="pg-profile-kv"><span>PG • Room • Bed</span><strong>${esc(rec.pgName)} • Rm ${esc(rec.roomNumber)} • ${esc(rec.bedNumber)}</strong></div>
+          <div class="pg-profile-kv"><span>Move-In → Vacate</span><strong>${esc(rec.moveInDate || '—')} → ${esc(rec.vacatingDate)}</strong></div>
+          <div class="pg-profile-kv"><span>Reason</span><strong>${esc(rec.reason || '—')}</strong></div>
+          <div class="pg-profile-kv"><span>Prorated Final Rent</span><strong>${formatInr(sb.currentMonthRentDue ?? rec.proratedCurrentMonthRent)}</strong></div>
+          <div class="pg-profile-kv"><span>Previous Bills Due</span><strong>${formatInr(sb.previousBillsDue)}</strong></div>
+          <div class="pg-profile-kv"><span>Electricity + Water + Other</span><strong>${formatInr((sb.electricityCharge || 0) + (sb.waterCharge || 0) + (sb.otherCharges || 0))}</strong></div>
+          <div class="pg-profile-kv"><span>Total Gross Dues</span><strong>${formatInr(sb.totalGrossDues)}</strong></div>
+          <div class="pg-profile-kv"><span>Advance Applied / Refunded</span><strong>${formatInr(sb.advanceAndCreditsAppliedToDues)} / ${formatInr(rec.refundedAdvanceAmount)}</strong></div>
+          <div class="pg-profile-kv"><span>Deposit Adjusted / Refunded</span><strong>${formatInr(sb.depositAdjustedToDues)} / ${formatInr(rec.refundedDepositAmount)}</strong></div>
+          <div class="pg-profile-kv"><span>Collected at Checkout</span><strong>${formatInr(rec.collectedAmount)}</strong></div>
+          <div class="pg-profile-kv"><span>Method &amp; Ref</span><strong>${esc(rec.paymentMethod || '—')}${rec.transactionReference ? ` (${esc(rec.transactionReference)})` : ''}</strong></div>
+        </div>
+        ${rec.ownerNotes ? `<div style="font-size:0.82rem;color:#475569;"><strong>Notes:</strong> ${esc(rec.ownerNotes)}</div>` : ''}
+      `,
+      `<button type="button" class="pg-btn pg-btn-primary" onclick="closePgDynamicModal('modalPgVacateDetails')">Close</button>`
+    );
   };
 
   function renderPgTenantsPanel() {

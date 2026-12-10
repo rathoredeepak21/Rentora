@@ -302,6 +302,16 @@ service cloud.firestore {
       allow delete: if isOwner(resource.data);
     }
 
+    // PG Vacates / Checkout History Collection (Owner-Isolated, Immutable Audit Record)
+    match /pg_vacates/{vacateId} {
+      allow read: if isOwner(resource.data) ||
+        (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
+      allow create: if isCreatingOwnDoc() &&
+        belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId);
+      allow update: if false;
+      allow delete: if isOwner(resource.data);
+    }
+
     // PG Settings Collection (Doc ID is owner UID)
     match /pg_settings/{userId} {
       allow read, write: if isAuthenticated() && request.auth.uid == userId;

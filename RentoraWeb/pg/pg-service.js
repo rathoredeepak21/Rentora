@@ -245,7 +245,8 @@
     pgTransfers: [],
     pgAdvanceCredits: [],
     pgTransferAdjustments: [],
-    pgFinancialLedger: []
+    pgFinancialLedger: [],
+    pgVacates: []
   };
 
   const pgState = {
@@ -260,6 +261,7 @@
     pgAdvanceCredits: [],
     pgTransferAdjustments: [],
     pgFinancialLedger: [],
+    pgVacates: [],
     linkedUsers: [],
     legacyTenants: [],
     legacyBills: [],
@@ -316,6 +318,7 @@
     pgState.pgAdvanceCredits = [];
     pgState.pgTransferAdjustments = [];
     pgState.pgFinancialLedger = [];
+    pgState.pgVacates = [];
     pgState.linkedUsers = [];
     pgState.legacyTenants = [];
     pgState.legacyBills = [];
@@ -341,6 +344,7 @@
     pgState.pgAdvanceCredits = [];
     pgState.pgTransferAdjustments = [];
     pgState.pgFinancialLedger = [];
+    pgState.pgVacates = [];
     pgState.linkedUsers = [];
     pgState.legacyTenants = [];
     pgState.legacyBills = [];
@@ -466,6 +470,13 @@
         notifyRender();
       }, err => console.warn('PG transfer adjustments sync notice:', err.message));
 
+    const unsubVacates = fbDb.collection('pg_vacates')
+      .where('ownerId', '==', ownerId)
+      .onSnapshot(snapshot => {
+        pgState.pgVacates = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        notifyRender();
+      }, err => console.warn('PG vacates sync notice:', err.message));
+
     // Read-only owner-scoped hydration from Tenant/Landlord collections so linked PG accounts show complete profiles & history
     const unsubUsers = fbDb.collection('users')
       .where('ownerId', '==', ownerId)
@@ -509,7 +520,7 @@
 
     pgState.unsubscribers.push(
       unsubProps, unsubRooms, unsubBeds, unsubTenants, unsubPayments, unsubBills,
-      unsubSettings, unsubTransfers, unsubCredits, unsubLedger, unsubAdj,
+      unsubSettings, unsubTransfers, unsubCredits, unsubLedger, unsubAdj, unsubVacates,
       unsubUsers, unsubLegacyTenants, unsubLegacyProps, unsubLegacyUnits, unsubLegacyBills, unsubLegacyPayments
     );
   }
@@ -5257,6 +5268,711 @@
     return pgState.pgTenants[idx];
   }
 
+  // =========================================================================
+  // PG BED VACATE / TENANT CHECKOUT & FINAL FINANCIAL SETTLEMENT
+  // =========================================================================
+  function generateNextPgVacateNumber(existingVacates) {
+    const ym = new Date().toISOString().slice(0, 7).replace('-', '');
+    const used = new Set((existingVacates || pgState.pgVacates || []).map(v => String(v.vacateNumber || '')));
+    let seq = (existingVacates || pgState.pgVacates || []).length + 1;
+    while (used.has(`PGVAC-${ym}-${String(seq).padStart(4, '0')}`)) {
+      seq += 1;
+    }
+    return `PGVAC-${ym}-${String(seq).padStart(4, '0')}`;
+  }
+
+  function computePgCheckoutRentBreakdown(tenant, vacatingDate) {
+    if (!tenant) throw new Error('PG Tenant not found.');
+    const cleanVacate = String(vacatingDate || '').trim();
+    const m = cleanVacate.match(/^(\d{4})-(0[1-9]|1[0-2])-(\d{2})$/);
+    if (!m) {
+      throw new Error('Please enter a valid vacating date in YYYY-MM-DD format.');
+    }
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const vacatingDay = Number(m[3]);
+    const totalDaysInMonth = getDaysInCalendarMonth(year, month);
+    if (vacatingDay < 1 || vacatingDay > totalDaysInMonth) {
+      throw new Error(`Invalid vacating day ${vacatingDay} for ${year}-${pad2Digits(month)} (month has ${totalDaysInMonth} days).`);
+    }
+
+    const moveInDate = String(tenant.moveInDate || tenant.allocationDate || '').trim();
+    if (moveInDate && /^\d{4}-\d{2}-\d{2}$/.test(moveInDate) && cleanVacate < moveInDate) {
+      throw new Error(`Vacating date (${cleanVacate}) cannot be earlier than move-in date (${moveInDate}).`);
+    }
+
+    const vacatingMonth = `${year}-${pad2Digits(month)}`;
+    const moveInMonth = moveInDate ? moveInDate.slice(0, 7) : '';
+    const moveInDay = moveInDate && moveInMonth === vacatingMonth
+      ? Math.min(totalDaysInMonth, Math.max(1, Number(moveInDate.slice(8, 10)) || 1))
+      : 1;
+
+    const occupiedStartDay = moveInDay;
+    const occupiedEndDay = vacatingDay;
+    const occupiedDays = Math.max(1, occupiedEndDay - occupiedStartDay + 1);
+
+    // Use existing transfer-aware monthly billing plan (preserves historical rent & mid-month transfers)
+    const plan = resolveTenantBillingPlanForMonth(tenant, vacatingMonth);
+    const segments = [];
+    let proratedCurrentMonthRent = 0;
+
+    if (plan && plan.prorationDetails && Array.isArray(plan.prorationDetails.segments) && plan.prorationDetails.segments.length > 0) {
+      for (const seg of plan.prorationDetails.segments) {
+        const segStartDay = Math.max(occupiedStartDay, Number(String(seg.startDate).slice(8, 10)) || 1);
+        const segEndDay = Math.min(occupiedEndDay, Number(String(seg.endDate).slice(8, 10)) || totalDaysInMonth);
+        if (segEndDay >= segStartDay) {
+          const daysInRange = segEndDay - segStartDay + 1;
+          const segMonthlyRent = Math.max(0, Number(seg.monthlyRent) || 0);
+          const segAmount = (daysInRange === totalDaysInMonth)
+            ? segMonthlyRent
+            : Math.round((segMonthlyRent * daysInRange) / totalDaysInMonth);
+          proratedCurrentMonthRent += segAmount;
+          segments.push({
+            startDate: `${vacatingMonth}-${pad2Digits(segStartDay)}`,
+            endDate: `${vacatingMonth}-${pad2Digits(segEndDay)}`,
+            days: daysInRange,
+            monthlyRent: segMonthlyRent,
+            sharingType: seg.sharingType || tenant.sharingType,
+            foodPreference: seg.foodPreference || tenant.foodPreference,
+            pgName: seg.pgName || tenant.pgName,
+            roomNumber: seg.roomNumber || tenant.roomNumber,
+            bedNumber: seg.bedNumber || tenant.bedNumber,
+            proratedAmount: segAmount
+          });
+        }
+      }
+    } else {
+      const monthlyRent = Math.max(0, Number(plan ? plan.currentRent : (tenant.applicableMonthlyRent ?? tenant.monthlyRent ?? 0)) || 0);
+      proratedCurrentMonthRent = occupiedDays === totalDaysInMonth
+        ? monthlyRent
+        : Math.round((monthlyRent * occupiedDays) / totalDaysInMonth);
+      segments.push({
+        startDate: `${vacatingMonth}-${pad2Digits(occupiedStartDay)}`,
+        endDate: cleanVacate,
+        days: occupiedDays,
+        monthlyRent,
+        sharingType: (plan && plan.sharingType) || tenant.sharingType,
+        foodPreference: (plan && plan.foodPreference) || tenant.foodPreference,
+        pgName: tenant.pgName || '',
+        roomNumber: tenant.roomNumber || '',
+        bedNumber: tenant.bedNumber || '',
+        proratedAmount: proratedCurrentMonthRent
+      });
+    }
+
+    return {
+      vacatingDate: cleanVacate,
+      vacatingMonth,
+      moveInDate,
+      occupiedStartDate: `${vacatingMonth}-${pad2Digits(occupiedStartDay)}`,
+      occupiedEndDate: cleanVacate,
+      occupiedDays,
+      totalDaysInMonth,
+      fullMonthApplicableRent: Math.max(0, Number(plan ? plan.currentRent : (tenant.applicableMonthlyRent ?? tenant.monthlyRent ?? 0)) || 0),
+      proratedCurrentMonthRent,
+      hadTransfersInVacatingMonth: segments.length > 1,
+      segments
+    };
+  }
+
+  function previewPgTenantVacateSettlement(payload) {
+    if (!payload || !payload.pgTenantId) {
+      throw new Error('PG Tenant ID is required for checkout preview.');
+    }
+    const tenant = (pgState.pgTenants || []).find(t => t.id === payload.pgTenantId);
+    if (!tenant) throw new Error('PG Tenant not found.');
+
+    const currentUser = getAuthUser();
+    const callerOwnerId = payload.ownerId || (currentUser ? currentUser.uid : null);
+    if (!isDemo() && callerOwnerId && tenant.ownerId && tenant.ownerId !== callerOwnerId) {
+      throw new Error('Unauthorized: Cross-owner checkout access denied.');
+    }
+    if (tenant.status === 'vacated') {
+      throw new Error(`${tenant.name} has already been checked out.`);
+    }
+    if ((pgState.pgVacates || []).some(v => v.pgTenantId === tenant.id && v.status !== 'cancelled')) {
+      throw new Error(`Duplicate checkout prevented: ${tenant.name} already has a completed vacate record.`);
+    }
+    if (!tenant.bedId) {
+      throw new Error(`${tenant.name} does not have an active bed allocation.`);
+    }
+
+    const pg = (pgState.pgProperties || []).find(p => p.id === tenant.pgId) || null;
+    const room = (pgState.pgRooms || []).find(r => r.id === tenant.roomId) || null;
+    const bed = (pgState.pgBeds || []).find(b => b.id === tenant.bedId) || null;
+    if (!bed || bed.status !== 'occupied' || bed.currentTenantId !== tenant.id) {
+      throw new Error(`Bed ${tenant.bedNumber || ''} is not currently occupied by ${tenant.name}.`);
+    }
+
+    const vacatingDate = String(payload.vacatingDate || new Date().toISOString().split('T')[0]).trim();
+    const rentBreakdown = computePgCheckoutRentBreakdown(tenant, vacatingDate);
+    const { vacatingMonth, occupiedDays, totalDaysInMonth, proratedCurrentMonthRent } = rentBreakdown;
+
+    // Bills analysis: never alter already finalized historical bills
+    const decoratedBills = decoratePgBillsForTenant(getPgTenantBills(tenant.id));
+    const priorOutstandingBills = decoratedBills.filter(b => b.billingMonth < vacatingMonth && b.currentBillRemaining > 0);
+    const previousBillsDue = priorOutstandingBills.reduce((s, b) => s + Math.max(0, Number(b.currentBillRemaining) || 0), 0);
+
+    const existingVacatingMonthBill = decoratedBills.find(b => b.billingMonth === vacatingMonth) || null;
+    const currentMonthAlreadyBilled = Boolean(existingVacatingMonthBill);
+    let currentMonthRentDue = 0;
+    let currentMonthOverbillCredit = 0;
+
+    if (existingVacatingMonthBill) {
+      // Month was already billed for full rent; historical bill remains immutable.
+      // Charge remaining unpaid balance on that bill and credit back any unused post-vacate days!
+      currentMonthRentDue = Math.max(0, Number(existingVacatingMonthBill.currentBillRemaining) || 0);
+      const billedCurrentRent = Math.max(0, Number(existingVacatingMonthBill.currentRent) || 0);
+      currentMonthOverbillCredit = Math.max(0, billedCurrentRent - proratedCurrentMonthRent);
+    } else {
+      currentMonthRentDue = proratedCurrentMonthRent;
+      currentMonthOverbillCredit = 0;
+    }
+
+    // Utility & Other Charges
+    const elecType = String(tenant.electricityBillType || (pg && pg.electricityBillType) || 'included').toLowerCase();
+    const elecRate = Number(tenant.electricityRatePerUnit ?? (pg && pg.electricityRatePerUnit) ?? 0);
+    const elecFixedMonthly = Number(tenant.electricityFixedAmount ?? (pg && pg.electricityFixedAmount) ?? 0);
+    const initialElecReading = tenant.initialMeterReading !== undefined && tenant.initialMeterReading !== null && tenant.initialMeterReading !== ''
+      ? Number(tenant.initialMeterReading)
+      : null;
+
+    let finalElectricityReading = null;
+    let electricityUnitsConsumed = 0;
+    let electricityCharge = 0;
+
+    if (elecType === 'metered' || elecType === 'per_unit' || elecType === 'unit' || elecRate > 0) {
+      if (payload.finalElectricityReading !== undefined && payload.finalElectricityReading !== null && String(payload.finalElectricityReading).trim() !== '') {
+        finalElectricityReading = Number(payload.finalElectricityReading);
+        if (Number.isNaN(finalElectricityReading) || finalElectricityReading < 0) {
+          throw new Error('Final Electricity Meter Reading must be a valid non-negative number.');
+        }
+        const baseReading = initialElecReading !== null ? initialElecReading : 0;
+        if (finalElectricityReading < baseReading) {
+          throw new Error(`Final Electricity Meter Reading (${finalElectricityReading}) cannot be lower than initial reading (${baseReading}).`);
+        }
+        electricityUnitsConsumed = Math.max(0, finalElectricityReading - baseReading);
+        electricityCharge = payload.electricityCharge !== undefined && payload.electricityCharge !== ''
+          ? Math.max(0, Math.round(Number(payload.electricityCharge) || 0))
+          : Math.round(electricityUnitsConsumed * Math.max(0, elecRate));
+      } else if (payload.electricityCharge !== undefined && payload.electricityCharge !== '') {
+        electricityCharge = Math.max(0, Math.round(Number(payload.electricityCharge) || 0));
+      }
+    } else if (elecType === 'fixed' && elecFixedMonthly > 0) {
+      const defaultProratedElec = occupiedDays === totalDaysInMonth
+        ? Math.round(elecFixedMonthly)
+        : Math.round((elecFixedMonthly * occupiedDays) / totalDaysInMonth);
+      electricityCharge = payload.electricityCharge !== undefined && payload.electricityCharge !== ''
+        ? Math.max(0, Math.round(Number(payload.electricityCharge) || 0))
+        : defaultProratedElec;
+    } else if (payload.electricityCharge !== undefined && payload.electricityCharge !== '') {
+      electricityCharge = Math.max(0, Math.round(Number(payload.electricityCharge) || 0));
+    }
+
+    const finalWaterReading = payload.finalWaterReading !== undefined && payload.finalWaterReading !== null && String(payload.finalWaterReading).trim() !== ''
+      ? Number(payload.finalWaterReading)
+      : null;
+    if (finalWaterReading !== null && (Number.isNaN(finalWaterReading) || finalWaterReading < 0)) {
+      throw new Error('Final Water Meter Reading must be a valid non-negative number.');
+    }
+    const waterCharge = Math.max(0, Math.round(Number(payload.waterCharge || 0) || 0));
+    const otherCharges = Math.max(0, Math.round(Number(payload.otherCharges || 0) || 0));
+
+    // Ledger balances (Advance Rent & Security Deposit kept strictly separate)
+    const ledger = computeTenantAdvanceLedger(tenant.id);
+    const availableAdvanceBalance = ledger.availableAdvanceBalance;
+    const availableAdvanceCredits = ledger.availableCreditBalance;
+    const pendingTransferAdjustmentCharge = ledger.pendingAdjustmentCharge;
+    const securityDepositHeld = ledger.securityDepositHeld;
+
+    const totalGrossDues =
+      previousBillsDue +
+      currentMonthRentDue +
+      pendingTransferAdjustmentCharge +
+      electricityCharge +
+      waterCharge +
+      otherCharges;
+
+    const totalRentAndAdvanceCredits =
+      availableAdvanceBalance +
+      availableAdvanceCredits +
+      currentMonthOverbillCredit;
+
+    const advanceAndCreditsAppliedToDues = Math.min(totalGrossDues, totalRentAndAdvanceCredits);
+    const remainingDuesAfterAdvance = Math.max(0, totalGrossDues - advanceAndCreditsAppliedToDues);
+    const unusedAdvanceExcess = Math.max(0, totalRentAndAdvanceCredits - advanceAndCreditsAppliedToDues);
+
+    // Security Deposit is NEVER silently consumed without explicit settlement flag
+    const adjustDepositAgainstDues = payload.adjustDepositAgainstDues !== undefined
+      ? Boolean(payload.adjustDepositAgainstDues)
+      : true;
+    const depositAdjustedToDues = adjustDepositAgainstDues
+      ? Math.min(remainingDuesAfterAdvance, securityDepositHeld)
+      : 0;
+
+    const netDueFromTenant = Math.max(0, remainingDuesAfterAdvance - depositAdjustedToDues);
+    const refundableAdvanceBalance = unusedAdvanceExcess;
+    const refundableDepositBalance = Math.max(0, securityDepositHeld - depositAdjustedToDues);
+    const totalRefundableToTenant = refundableAdvanceBalance + refundableDepositBalance;
+
+    const netDirection = netDueFromTenant > 0
+      ? 'collect'
+      : (totalRefundableToTenant > 0 ? 'refund' : 'settled');
+
+    return {
+      tenant,
+      pg,
+      room,
+      bed,
+      vacatingDate,
+      vacatingMonth,
+      electricityBillType: elecType,
+      electricityRatePerUnit: elecRate,
+      electricityFixedAmount: elecFixedMonthly,
+      initialElectricityReading: initialElecReading,
+      finalElectricityReading,
+      electricityUnitsConsumed,
+      finalWaterReading,
+      rentBreakdown,
+      previousBillsDue,
+      priorOutstandingBillIds: priorOutstandingBills.map(b => b.id),
+      currentMonthAlreadyBilled,
+      existingVacatingMonthBillId: existingVacatingMonthBill ? existingVacatingMonthBill.id : null,
+      existingVacatingMonthBillNumber: existingVacatingMonthBill ? existingVacatingMonthBill.billNumber : null,
+      currentMonthRentDue,
+      currentMonthOverbillCredit,
+      pendingTransferAdjustmentCharge,
+      electricityCharge,
+      waterCharge,
+      otherCharges,
+      totalGrossDues,
+      availableAdvanceBalance,
+      availableAdvanceCredits,
+      totalRentAndAdvanceCredits,
+      advanceAndCreditsAppliedToDues,
+      remainingDuesAfterAdvance,
+      unusedAdvanceExcess,
+      securityDepositHeld,
+      adjustDepositAgainstDues,
+      depositAdjustedToDues,
+      netDueFromTenant,
+      refundableAdvanceBalance,
+      refundableDepositBalance,
+      totalRefundableToTenant,
+      netDirection
+    };
+  }
+
+  async function executePgTenantVacate(payload) {
+    if (!payload || !payload.pgTenantId || !payload.vacatingDate) {
+      throw new Error('Tenant and Vacating Date are required to complete checkout.');
+    }
+    const reason = String(payload.reason || '').trim();
+    if (!reason) {
+      throw new Error('Reason for leaving is required.');
+    }
+    const idempotencyKey = payload.idempotencyKey ? String(payload.idempotencyKey).trim() : null;
+    if (idempotencyKey && (pgState.pgVacates || []).some(v => v.idempotencyKey === idempotencyKey)) {
+      throw new Error('Duplicate checkout submission prevented.');
+    }
+
+    const preview = previewPgTenantVacateSettlement(payload);
+    const {
+      tenant, pg, room, bed, vacatingDate, vacatingMonth,
+      netDueFromTenant, totalRefundableToTenant, refundableAdvanceBalance, refundableDepositBalance,
+      depositAdjustedToDues, advanceAndCreditsAppliedToDues, totalGrossDues,
+      availableAdvanceBalance, availableAdvanceCredits, currentMonthOverbillCredit, securityDepositHeld
+    } = preview;
+
+    const rawAction = String(payload.settlementAction || (
+      netDueFromTenant > 0 ? 'collect' : (totalRefundableToTenant > 0 ? 'refund' : 'adjust')
+    )).trim().toLowerCase();
+
+    if (!['refund', 'adjust', 'collect'].includes(rawAction)) {
+      throw new Error('Invalid checkout settlement option. Choose Refund, Adjust, or Collect.');
+    }
+    if (rawAction === 'refund' && totalRefundableToTenant <= 0 && netDueFromTenant > 0) {
+      throw new Error(`Cannot select Refund when ₹${netDueFromTenant.toLocaleString('en-IN')} is still payable by the tenant.`);
+    }
+    if (rawAction === 'collect' && netDueFromTenant <= 0) {
+      throw new Error('No net collection is required when dues are already covered by advance/deposit.');
+    }
+
+    const paymentDate = String(payload.paymentDate || vacatingDate).trim();
+    const ownerNotes = String(payload.ownerNotes || '').trim();
+    let collectedAmount = 0;
+    let pendingBalanceAfterCheckout = 0;
+    let refundedAdvanceAmount = 0;
+    let refundedDepositAmount = 0;
+    let carriedCreditAmount = 0;
+    let paymentMethod = null;
+    let transactionReference = null;
+    let settlementStatus = 'settled';
+
+    if (netDueFromTenant > 0) {
+      const allowPartial = Boolean(payload.allowPartialCollection);
+      const rawCollect = payload.collectedAmount !== undefined && payload.collectedAmount !== ''
+        ? Number(payload.collectedAmount)
+        : (allowPartial ? 0 : netDueFromTenant);
+      if (Number.isNaN(rawCollect) || rawCollect < 0) {
+        throw new Error('Collected amount cannot be negative.');
+      }
+      if (rawCollect > netDueFromTenant) {
+        throw new Error(`Collected amount (₹${rawCollect.toLocaleString('en-IN')}) exceeds net payable dues (₹${netDueFromTenant.toLocaleString('en-IN')}).`);
+      }
+      if (rawCollect <= 0 && !allowPartial) {
+        throw new Error(`Please collect ₹${netDueFromTenant.toLocaleString('en-IN')} or explicitly mark pending collection.`);
+      }
+      if (rawCollect > 0) {
+        const val = validatePaymentMethodAndRef(payload.paymentMethod || 'UPI', payload.transactionReference, rawCollect, 'Checkout Due Collection');
+        paymentMethod = val.paymentMethod;
+        transactionReference = val.transactionReference;
+      }
+      collectedAmount = rawCollect;
+      pendingBalanceAfterCheckout = Math.max(0, netDueFromTenant - rawCollect);
+      settlementStatus = pendingBalanceAfterCheckout === 0 ? 'collected_settled' : 'pending_collection';
+    } else if (totalRefundableToTenant > 0) {
+      if (rawAction === 'adjust' && payload.carryForwardExcessAsCredit === true) {
+        carriedCreditAmount = totalRefundableToTenant;
+        paymentMethod = 'Credit Adjustment';
+        settlementStatus = 'adjusted_credit';
+      } else {
+        const rawRefund = payload.refundAmount !== undefined && payload.refundAmount !== ''
+          ? Number(payload.refundAmount)
+          : totalRefundableToTenant;
+        if (Number.isNaN(rawRefund) || rawRefund <= 0 || rawRefund > totalRefundableToTenant) {
+          throw new Error(`Refund amount must be between ₹1 and ₹${totalRefundableToTenant.toLocaleString('en-IN')}.`);
+        }
+        const val = validatePaymentMethodAndRef(payload.paymentMethod || 'UPI', payload.transactionReference, rawRefund, 'Checkout Refund');
+        paymentMethod = val.paymentMethod;
+        transactionReference = val.transactionReference;
+        // Allocate refund transparently across Security Deposit & Advance Balance without mixing
+        refundedDepositAmount = Math.min(refundableDepositBalance, rawRefund);
+        refundedAdvanceAmount = Math.max(0, Math.min(refundableAdvanceBalance, rawRefund - refundedDepositAmount));
+        carriedCreditAmount = Math.max(0, totalRefundableToTenant - rawRefund);
+        settlementStatus = carriedCreditAmount > 0 ? 'partially_refunded' : 'refunded_settled';
+      }
+    }
+
+    const user = getAuthUser();
+    const ownerId = payload.ownerId || tenant.ownerId || (user ? user.uid : 'demo-user-1');
+    const now = new Date().toISOString();
+    const vacateNumber = generateNextPgVacateNumber(pgState.pgVacates);
+    const vacateId = idempotencyKey
+      ? `pgvac_${idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+      : `pgvac_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const vacateDoc = {
+      vacateNumber,
+      ownerId,
+      pgId: tenant.pgId,
+      pgName: (pg && pg.name) || tenant.pgName || 'PG',
+      roomId: tenant.roomId,
+      roomNumber: tenant.roomNumber || (room ? room.roomNumber : '—'),
+      floor: tenant.floor || (room ? room.floor : '1st Floor'),
+      bedId: tenant.bedId,
+      bedNumber: tenant.bedNumber || (bed ? bed.bedNumber : '—'),
+      pgTenantId: tenant.id,
+      tenantName: tenant.name,
+      tenantMobile: tenant.mobileNumber || tenant.mobile || '',
+      tenantAuthUid: tenant.tenantAuthUid || null,
+      moveInDate: tenant.moveInDate || tenant.allocationDate || '',
+      vacatingDate,
+      vacatingMonth,
+      reason,
+      ownerNotes,
+      sharingType: tenant.sharingType || '',
+      foodPreference: tenant.foodPreference || '',
+      applicableMonthlyRent: preview.rentBreakdown.fullMonthApplicableRent,
+      occupiedDaysInVacatingMonth: preview.rentBreakdown.occupiedDays,
+      totalDaysInVacatingMonth: preview.rentBreakdown.totalDaysInMonth,
+      proratedCurrentMonthRent: preview.rentBreakdown.proratedCurrentMonthRent,
+      electricityBillType: preview.electricityBillType,
+      initialElectricityReading: preview.initialElectricityReading,
+      finalElectricityReading: preview.finalElectricityReading,
+      electricityUnitsConsumed: preview.electricityUnitsConsumed,
+      finalWaterReading: preview.finalWaterReading,
+      settlementBreakdown: {
+        previousBillsDue: preview.previousBillsDue,
+        currentMonthRentDue: preview.currentMonthRentDue,
+        currentMonthOverbillCredit,
+        pendingTransferAdjustmentCharge: preview.pendingTransferAdjustmentCharge,
+        electricityCharge: preview.electricityCharge,
+        waterCharge: preview.waterCharge,
+        otherCharges: preview.otherCharges,
+        totalGrossDues,
+        availableAdvanceBalance,
+        availableAdvanceCredits,
+        advanceAndCreditsAppliedToDues,
+        securityDepositHeld,
+        adjustDepositAgainstDues: preview.adjustDepositAgainstDues,
+        depositAdjustedToDues,
+        netDueFromTenant,
+        refundableAdvanceBalance,
+        refundableDepositBalance,
+        totalRefundableToTenant
+      },
+      settlementAction: rawAction,
+      settlementStatus,
+      collectedAmount,
+      pendingBalanceAfterCheckout,
+      refundedAdvanceAmount,
+      refundedDepositAmount,
+      totalRefundedAmount: refundedAdvanceAmount + refundedDepositAmount,
+      carriedCreditAmount,
+      paymentMethod,
+      transactionReference,
+      paymentDate,
+      status: 'completed',
+      idempotencyKey,
+      createdAt: now
+    };
+
+    const paymentEntries = [];
+    const ledgerEntries = [];
+
+    if (collectedAmount > 0) {
+      paymentEntries.push({
+        ownerId,
+        pgId: tenant.pgId,
+        roomId: tenant.roomId,
+        bedId: tenant.bedId,
+        pgTenantId: tenant.id,
+        tenantName: tenant.name,
+        tenantAuthUid: tenant.tenantAuthUid || null,
+        vacateId,
+        vacateNumber,
+        paymentCategory: 'checkout_due_collection',
+        billingPeriod: vacatingMonth,
+        expectedAmount: netDueFromTenant,
+        amount: collectedAmount,
+        paymentDate,
+        paymentMethod,
+        paymentStatusAtTime: pendingBalanceAfterCheckout === 0 ? 'paid' : 'partial',
+        transactionReference,
+        notes: `Checkout final dues collection ${vacateNumber} (${vacatingDate})`,
+        createdAt: now
+      });
+      ledgerEntries.push({
+        ownerId, pgId: tenant.pgId, pgTenantId: tenant.id, tenantAuthUid: tenant.tenantAuthUid || null,
+        vacateId, vacateNumber, transactionType: 'checkout_due_collection',
+        amount: collectedAmount, transactionDate: paymentDate, paymentMethod, transactionReference,
+        status: 'completed', notes: `Checkout collection ${vacateNumber}`, createdAt: now
+      });
+    }
+
+    if (advanceAndCreditsAppliedToDues > 0) {
+      ledgerEntries.push({
+        ownerId, pgId: tenant.pgId, pgTenantId: tenant.id, tenantAuthUid: tenant.tenantAuthUid || null,
+        vacateId, vacateNumber, transactionType: 'checkout_advance_utilization',
+        amount: advanceAndCreditsAppliedToDues, transactionDate: vacatingDate,
+        paymentMethod: 'Advance Adjustment', transactionReference: null,
+        status: 'completed', notes: `Standing advance/credits applied to final checkout dues (${vacateNumber})`, createdAt: now
+      });
+    }
+
+    if (depositAdjustedToDues > 0) {
+      ledgerEntries.push({
+        ownerId, pgId: tenant.pgId, pgTenantId: tenant.id, tenantAuthUid: tenant.tenantAuthUid || null,
+        vacateId, vacateNumber, transactionType: 'security_deposit_adjustment',
+        amount: depositAdjustedToDues, transactionDate: vacatingDate,
+        paymentMethod: 'Deposit Adjustment', transactionReference: null,
+        status: 'completed', notes: `Security deposit explicitly adjusted against checkout dues (${vacateNumber})`, createdAt: now
+      });
+    }
+
+    if (refundedAdvanceAmount > 0) {
+      paymentEntries.push({
+        ownerId, pgId: tenant.pgId, roomId: tenant.roomId, bedId: tenant.bedId,
+        pgTenantId: tenant.id, tenantName: tenant.name, tenantAuthUid: tenant.tenantAuthUid || null,
+        vacateId, vacateNumber, paymentCategory: 'advance_rent_refund',
+        billingPeriod: vacatingMonth, expectedAmount: refundableAdvanceBalance,
+        amount: refundedAdvanceAmount, paymentDate, paymentMethod,
+        paymentStatusAtTime: 'refunded', transactionReference,
+        notes: `Checkout advance refund ${vacateNumber}`, createdAt: now
+      });
+      ledgerEntries.push({
+        ownerId, pgId: tenant.pgId, pgTenantId: tenant.id, tenantAuthUid: tenant.tenantAuthUid || null,
+        vacateId, vacateNumber, transactionType: 'advance_rent_refund',
+        amount: refundedAdvanceAmount, transactionDate: paymentDate, paymentMethod, transactionReference,
+        status: 'completed', notes: `Checkout advance refund ${vacateNumber}`, createdAt: now
+      });
+    }
+
+    if (refundedDepositAmount > 0) {
+      paymentEntries.push({
+        ownerId, pgId: tenant.pgId, roomId: tenant.roomId, bedId: tenant.bedId,
+        pgTenantId: tenant.id, tenantName: tenant.name, tenantAuthUid: tenant.tenantAuthUid || null,
+        vacateId, vacateNumber, paymentCategory: 'security_deposit_refund',
+        billingPeriod: null, expectedAmount: refundableDepositBalance,
+        amount: refundedDepositAmount, paymentDate, paymentMethod,
+        paymentStatusAtTime: 'refunded', transactionReference,
+        notes: `Checkout security deposit refund ${vacateNumber}`, createdAt: now
+      });
+      ledgerEntries.push({
+        ownerId, pgId: tenant.pgId, pgTenantId: tenant.id, tenantAuthUid: tenant.tenantAuthUid || null,
+        vacateId, vacateNumber, transactionType: 'security_deposit_refund',
+        amount: refundedDepositAmount, transactionDate: paymentDate, paymentMethod, transactionReference,
+        status: 'completed', notes: `Checkout security deposit refund ${vacateNumber}`, createdAt: now
+      });
+    }
+
+    const availableCredits = (pgState.pgAdvanceCredits || []).filter(c => c.pgTenantId === tenant.id && c.status === 'available');
+    const pendingAdjustments = (pgState.pgTransferAdjustments || []).filter(a => a.pgTenantId === tenant.id && a.status === 'pending');
+
+    const advanceUtilizedFromStanding = Math.min(availableAdvanceBalance, advanceAndCreditsAppliedToDues);
+    const tenantPatch = {
+      status: 'vacated',
+      vacatedAt: now,
+      vacatingDate,
+      vacateId,
+      vacateNumber,
+      vacateReason: reason,
+      advanceUtilizedAmount: Number(tenant.advanceUtilizedAmount || 0) + advanceUtilizedFromStanding,
+      advanceRefundedAmount: Number(tenant.advanceRefundedAmount || 0) + refundedAdvanceAmount,
+      securityDepositRefundedAmount: Number(tenant.securityDepositRefundedAmount || 0) + refundedDepositAmount,
+      securityDepositAdjustedAmount: Number(tenant.securityDepositAdjustedAmount || 0) + depositAdjustedToDues,
+      checkoutPendingDues: pendingBalanceAfterCheckout,
+      updatedAt: now
+    };
+
+    const fbDb = getDb();
+    const createdPayments = [];
+    const createdLedger = [];
+
+    if (user && !isDemo() && fbDb) {
+      const tenantRef = fbDb.collection('pg_tenants').doc(tenant.id);
+      const bedRef = fbDb.collection('pg_beds').doc(bed.id);
+      const vacateRef = fbDb.collection('pg_vacates').doc(vacateId);
+
+      await fbDb.runTransaction(async (tx) => {
+        const [tSnap, bSnap, vSnap] = await Promise.all([tx.get(tenantRef), tx.get(bedRef), tx.get(vacateRef)]);
+        if (!tSnap.exists) throw new Error('Tenant record no longer exists.');
+        const tData = tSnap.data() || {};
+        if (tData.ownerId !== ownerId) throw new Error('Unauthorized owner access.');
+        if (tData.status === 'vacated') throw new Error('Duplicate checkout prevented: tenant already vacated.');
+        if (vSnap.exists) throw new Error('Duplicate checkout prevented.');
+        if (!bSnap.exists || bSnap.data().currentTenantId !== tenant.id) {
+          throw new Error('Bed occupancy changed concurrently. Refresh and try again.');
+        }
+
+        tx.update(bedRef, {
+          status: 'vacant',
+          currentTenantId: null,
+          currentTenantName: null,
+          updatedAt: now
+        });
+        tx.update(tenantRef, tenantPatch);
+        tx.set(vacateRef, vacateDoc);
+
+        availableCredits.forEach(c => {
+          tx.update(fbDb.collection('pg_advance_credits').doc(c.id), {
+            status: 'applied',
+            appliedReason: 'checkout_settlement',
+            vacateId,
+            appliedAt: now,
+            updatedAt: now
+          });
+        });
+
+        pendingAdjustments.forEach(a => {
+          tx.update(fbDb.collection('pg_transfer_adjustments').doc(a.id), {
+            status: 'settled',
+            vacateId,
+            settledAt: now,
+            updatedAt: now
+          });
+        });
+
+        paymentEntries.forEach(p => {
+          const pRef = fbDb.collection('pg_payments').doc();
+          tx.set(pRef, p);
+          createdPayments.push({ id: pRef.id, ...p });
+        });
+
+        ledgerEntries.forEach(l => {
+          const lRef = fbDb.collection('pg_financial_ledger').doc();
+          tx.set(lRef, l);
+          createdLedger.push({ id: lRef.id, ...l });
+        });
+      });
+    } else {
+      // Demo / In-Memory Atomic Checkout
+      const liveBed = pgState.pgBeds.find(b => b.id === bed.id);
+      const liveTenant = pgState.pgTenants.find(t => t.id === tenant.id);
+      if (!liveTenant || liveTenant.status === 'vacated') {
+        throw new Error('Duplicate checkout prevented: tenant already vacated.');
+      }
+      if (!liveBed || liveBed.currentTenantId !== tenant.id) {
+        throw new Error('Bed occupancy mismatch.');
+      }
+      liveBed.status = 'vacant';
+      liveBed.currentTenantId = null;
+      liveBed.currentTenantName = null;
+      liveBed.updatedAt = now;
+
+      Object.assign(liveTenant, tenantPatch);
+
+      availableCredits.forEach(c => {
+        c.status = 'applied';
+        c.appliedReason = 'checkout_settlement';
+        c.vacateId = vacateId;
+        c.appliedAt = now;
+        c.updatedAt = now;
+      });
+      pendingAdjustments.forEach(a => {
+        a.status = 'settled';
+        a.vacateId = vacateId;
+        a.settledAt = now;
+        a.updatedAt = now;
+      });
+      paymentEntries.forEach((p, idx) => {
+        const pDoc = { id: `pgpay_vac_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`, ...p };
+        pgState.pgPayments.push(pDoc);
+        createdPayments.push(pDoc);
+      });
+      ledgerEntries.forEach((l, idx) => {
+        const lDoc = { id: `pgled_vac_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`, ...l };
+        pgState.pgFinancialLedger.push(lDoc);
+        createdLedger.push(lDoc);
+      });
+      pgState.pgVacates.push({ id: vacateId, ...vacateDoc });
+    }
+
+    if (!pgState.pgVacates.some(v => v.id === vacateId)) {
+      pgState.pgVacates.push({ id: vacateId, ...vacateDoc });
+    }
+    const localTenant = pgState.pgTenants.find(t => t.id === tenant.id);
+    if (localTenant) Object.assign(localTenant, tenantPatch);
+    const localBed = pgState.pgBeds.find(b => b.id === bed.id);
+    if (localBed) {
+      localBed.status = 'vacant';
+      localBed.currentTenantId = null;
+      localBed.currentTenantName = null;
+      localBed.updatedAt = now;
+    }
+
+    notifyRender();
+    return {
+      vacateRecord: { id: vacateId, ...vacateDoc },
+      tenant: localTenant || { ...tenant, ...tenantPatch },
+      bed: localBed || bed,
+      payments: createdPayments,
+      ledgerEntries: createdLedger
+    };
+  }
+
+  function getPgVacateHistory(pgIdFilter) {
+    return (pgState.pgVacates || [])
+      .filter(v => !pgIdFilter || pgIdFilter === 'all' || v.pgId === pgIdFilter)
+      .slice()
+      .sort((a, b) => String(b.vacatingDate || b.createdAt || '').localeCompare(String(a.vacatingDate || a.createdAt || '')));
+  }
+
+  function getPgTenantVacateRecord(pgTenantId) {
+    return (pgState.pgVacates || []).find(v => v.pgTenantId === pgTenantId) || null;
+  }
+
   function formatCompactINR(amount) {
     const n = Number(amount) || 0;
     if (n >= 100000) {
@@ -5339,6 +6055,11 @@
     getPgTenantTransferHistory,
     getOwnerPgTransferHistory,
     getPgTenantFinancialLedger,
+    computePgCheckoutRentBreakdown,
+    previewPgTenantVacateSettlement,
+    executePgTenantVacate,
+    getPgVacateHistory,
+    getPgTenantVacateRecord,
     formatCompactINR
   };
 })();
