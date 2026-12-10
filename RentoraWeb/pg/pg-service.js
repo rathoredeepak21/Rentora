@@ -5025,6 +5025,18 @@
     return 'rentora-31c64';
   }
 
+  function getFunctionsInstance() {
+    if (typeof window === 'undefined') return null;
+    if (window.fbFunctions && typeof window.fbFunctions.httpsCallable === 'function') {
+      return window.fbFunctions;
+    }
+    if (window.fbApp && typeof window.fbApp.functions === 'function') {
+      window.fbFunctions = window.fbApp.functions('us-central1');
+      return window.fbFunctions;
+    }
+    return null;
+  }
+
   async function callPgCloudFunction(functionName, data = {}) {
     if (typeof window !== 'undefined' && typeof window.__rentoraPgFunctionsOverride === 'function') {
       return window.__rentoraPgFunctionsOverride(functionName, data);
@@ -5035,8 +5047,46 @@
       err.code = 'UNAUTHENTICATED';
       throw err;
     }
-    const idToken = await currentUser.getIdToken();
+
     const projectId = getFirebaseProjectId();
+    const fbFn = getFunctionsInstance();
+    if (fbFn) {
+      try {
+        const callable = fbFn.httpsCallable(functionName);
+        const result = await callable(data);
+        return result && result.data !== undefined ? result.data : result;
+      } catch (sdkErr) {
+        const code = String((sdkErr && sdkErr.code) || '');
+        const msg = String((sdkErr && sdkErr.message) || '');
+        if (code === 'functions/not-found' || code === 'functions/unimplemented' || code === 'functions/unavailable' ||
+            (code === 'functions/internal' && !msg)) {
+          const err = new Error(`Cloud Function "${functionName}" is unreachable on Firebase project ${projectId} (region us-central1). Confirm the function is deployed.`);
+          err.code = 'FUNCTIONS_UNAVAILABLE';
+          throw err;
+        }
+        if (code === 'functions/permission-denied') {
+          const err = new Error(msg || 'Unauthorized owner access.');
+          err.code = 'PERMISSION_DENIED';
+          throw err;
+        }
+        if (code === 'functions/unauthenticated') {
+          const err = new Error('Please sign in again to perform this secure operation.');
+          err.code = 'UNAUTHENTICATED';
+          throw err;
+        }
+        if (code && code.startsWith('functions/') && msg && msg !== 'internal') {
+          const err = new Error(msg);
+          err.code = code.replace('functions/', '').toUpperCase().replace(/-/g, '_');
+          throw err;
+        }
+        const err = new Error(msg || `Cloud Function "${functionName}" is unreachable on Firebase project ${projectId}.`);
+        err.code = 'FUNCTIONS_UNAVAILABLE';
+        throw err;
+      }
+    }
+
+    // Fallback to direct Firebase v1 Callable HTTP endpoint if functions-compat SDK is absent
+    const idToken = await currentUser.getIdToken();
     const url = `https://us-central1-${projectId}.cloudfunctions.net/${functionName}`;
 
     let res;
@@ -5050,7 +5100,7 @@
         body: JSON.stringify({ data })
       });
     } catch (netErr) {
-      const err = new Error(`Cloud Function "${functionName}" is unreachable. Deploy Firebase Functions to use this feature.`);
+      const err = new Error(`Cloud Function "${functionName}" is unreachable on Firebase project ${projectId} (region us-central1). Confirm Firebase Functions are deployed.`);
       err.code = 'FUNCTIONS_UNAVAILABLE';
       throw err;
     }

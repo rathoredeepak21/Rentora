@@ -22,6 +22,7 @@
   let fbApp = null;
   let fbAuth = null;
   let fbDb = null;
+  let fbFunctions = null;
   let isFirebaseReady = false;
 
   try {
@@ -29,10 +30,12 @@
       fbApp = firebase.initializeApp(firebaseConfig);
       fbAuth = firebase.auth();
       fbDb = firebase.firestore();
+      fbFunctions = typeof fbApp.functions === 'function' ? fbApp.functions('us-central1') : null;
       isFirebaseReady = true;
       window.fbApp = fbApp;
       window.fbAuth = fbAuth;
       window.fbDb = fbDb;
+      window.fbFunctions = fbFunctions;
       console.log('Rentora: Firebase connected successfully.');
     }
   } catch (err) {

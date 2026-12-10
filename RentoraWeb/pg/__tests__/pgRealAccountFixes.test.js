@@ -671,5 +671,48 @@ function loadCloudFunctionsWithMockAdmin() {
     console.log('PASS [RA-5]: Firestore rules parity (identical SHA-256) and strict deny on pg_temp_credentials verified.');
   }
 
+  // =========================================================================
+  // TEST 13: Firebase Functions SDK httpsCallable (us-central1) Integration
+  // =========================================================================
+  {
+    let calledRegion = null;
+    let calledName = null;
+    const { svc, win } = loadPgService({
+      isDemoMode: false,
+      currentUser: { uid: 'owner-sdk-1', async getIdToken() { return 'tok-123'; } }
+    });
+    win.fbApp = {
+      options: { projectId: 'rentora-31c64' },
+      functions(region) {
+        calledRegion = region;
+        return {
+          httpsCallable(fnName) {
+            calledName = fnName;
+            return async (payload) => {
+              if (payload && payload.mode === 'not_found') {
+                const err = new Error('NOT_FOUND');
+                err.code = 'functions/not-found';
+                throw err;
+              }
+              return { data: { success: true, temporaryPassword: 'Rent@7788', isFirstLogin: true } };
+            };
+          }
+        };
+      }
+    };
+
+    const sdkRes = await svc.callPgCloudFunction('resetPgTenantPassword', { pgTenantId: 'pgt-1' });
+    assert.equal(calledRegion, 'us-central1');
+    assert.equal(calledName, 'resetPgTenantPassword');
+    assert.equal(sdkRes.success, true);
+    assert.equal(sdkRes.temporaryPassword, 'Rent@7788');
+
+    await assert.rejects(
+      () => svc.callPgCloudFunction('resetPgTenantPassword', { pgTenantId: 'pgt-1', mode: 'not_found' }),
+      (e) => e && e.code === 'FUNCTIONS_UNAVAILABLE' && /us-central1/.test(e.message)
+    );
+    console.log('PASS [RA-6]: Frontend official Firebase Functions SDK httpsCallable (us-central1) and error mapping verified.');
+  }
+
   console.log('\nALL RENTORA PG REAL-ACCOUNT FIXES TESTS PASSED!');
 })();
