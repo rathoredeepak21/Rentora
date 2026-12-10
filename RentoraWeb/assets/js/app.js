@@ -364,6 +364,15 @@
     if (viewSwitchLanding) viewSwitchLanding.classList.remove('active');
     if (viewSwitchDashboard) viewSwitchDashboard.classList.remove('active');
 
+    const isPortalActive = target === 'dashboard';
+    [document.body, document.documentElement].forEach(el => {
+      if (!el || !el.classList) return;
+      if (typeof el.classList.toggle === 'function') el.classList.toggle('portal-app-active', isPortalActive);
+      else if (typeof el.classList.add === 'function' && typeof el.classList.remove === 'function') {
+        el.classList[isPortalActive ? 'add' : 'remove']('portal-app-active');
+      }
+    });
+
     if (target === 'landing') {
       if (landingView) landingView.style.display = 'block';
       if (viewSwitchLanding) viewSwitchLanding.classList.add('active');
@@ -436,6 +445,9 @@
     if (typeof window.togglePortalSidebar === 'function') {
       window.togglePortalSidebar(false);
     }
+
+    const portalMain = document.querySelector('#dashboardView .portal-main');
+    if (portalMain) portalMain.scrollTop = 0;
 
     if (tabName === 'settings' && typeof populateSettingsForm === 'function') {
       populateSettingsForm();
@@ -6895,14 +6907,20 @@ _Generated via Rentora Platform._`);
     // ── Sticky Navbar: scroll-shadow enhancement ──────────────────────────────
     const siteHeader = document.querySelector('.site-header');
     if (siteHeader) {
+      const portalMainEl = document.querySelector('#dashboardView .portal-main');
+      const pgMainEl = document.querySelector('#pgDashboardView .pg-main');
       const onScroll = () => {
-        if (window.scrollY > 8) {
+        const portalScrolled = portalMainEl ? portalMainEl.scrollTop > 8 : false;
+        const pgScrolled = pgMainEl ? pgMainEl.scrollTop > 8 : false;
+        if (window.scrollY > 8 || portalScrolled || pgScrolled) {
           siteHeader.classList.add('scrolled');
         } else {
           siteHeader.classList.remove('scrolled');
         }
       };
       window.addEventListener('scroll', onScroll, { passive: true });
+      if (portalMainEl) portalMainEl.addEventListener('scroll', onScroll, { passive: true });
+      if (pgMainEl) pgMainEl.addEventListener('scroll', onScroll, { passive: true });
       onScroll(); // run once on init to set correct state
     }
 

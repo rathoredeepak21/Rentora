@@ -184,26 +184,26 @@
 .pg-portal-shell {
   display: grid;
   grid-template-columns: 256px minmax(0, 1fr);
-  min-height: calc(100vh - var(--header-height));
-  min-height: calc(100dvh - var(--header-height));
+  height: calc(100vh - var(--header-height));
+  height: calc(100dvh - var(--header-height));
+  min-height: 0;
   width: 100%;
   max-width: 100%;
   position: relative;
+  overflow: hidden;
 }
 
 /* PG Sidebar */
 .pg-sidebar {
   background: var(--pg-surface);
   border-right: 1px solid var(--pg-border);
-  padding: 20px 14px;
+  padding: 16px 14px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  position: sticky;
-  top: var(--header-height);
-  height: calc(100vh - var(--header-height));
-  height: calc(100dvh - var(--header-height));
-  overflow-y: auto;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
   z-index: 40;
 }
 
@@ -213,6 +213,7 @@
   justify-content: space-between;
   padding: 4px 8px 12px;
   border-bottom: 1px solid var(--pg-border);
+  flex-shrink: 0;
 }
 
 .pg-brand-left {
@@ -267,7 +268,13 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
 }
 
 .pg-nav-btn {
@@ -415,6 +422,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .pg-nav-logout {
@@ -432,9 +440,15 @@
 .pg-main {
   padding: 20px 28px 40px;
   min-width: 0;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 20px;
+  scrollbar-width: thin;
 }
 
 .pg-mobile-bar {
@@ -1396,6 +1410,10 @@
 @media (max-width: 1024px) {
   .pg-portal-shell {
     grid-template-columns: 1fr;
+    height: auto;
+    min-height: calc(100vh - var(--header-height));
+    min-height: calc(100dvh - var(--header-height));
+    overflow: visible;
   }
 
   .pg-sidebar {
@@ -1409,6 +1427,7 @@
     transform: translateX(-100%);
     transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
     box-shadow: 10px 0 35px rgba(15, 23, 42, 0.2);
+    overflow-y: auto;
   }
 
   .pg-sidebar.active {
@@ -1425,6 +1444,8 @@
 
   .pg-main {
     padding: 16px 18px 36px;
+    height: auto;
+    overflow-y: visible;
   }
 
   .pg-mid-grid,

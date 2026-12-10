@@ -96,6 +96,8 @@
     }
 
     togglePgSidebar(false);
+    const pgMain = document.querySelector('#pgDashboardView .pg-main');
+    if (pgMain) pgMain.scrollTop = 0;
     renderPgRoutePanel(key);
   };
 
