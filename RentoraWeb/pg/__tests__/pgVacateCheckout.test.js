@@ -333,7 +333,9 @@ async function registerTenant(svc, pg, room, bedIndex, overrides = {}) {
     const h2 = crypto.createHash('sha256').update(tenantRules).digest('hex');
     assert.equal(h1, h2);
     assert.ok(landlordRules.includes('match /pg_vacates/{vacateId}'));
-    console.log('PASS [VAC-15]: Cross-owner checkout blocked and pg_vacates Firestore rules parity verified.');
+    assert.ok(landlordRules.includes('resource == null ||'));
+    assert.ok(landlordRules.includes("request.resource.data.status in ['applied', 'settled']"));
+    console.log('PASS [VAC-15]: Cross-owner checkout blocked and pg_vacates/pg_transfer_adjustments Firestore rules parity verified.');
   }
 
   console.log('\nALL RENTORA PG BED VACATE / CHECKOUT TESTS PASSED!');
