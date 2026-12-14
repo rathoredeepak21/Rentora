@@ -694,6 +694,11 @@ function loadCloudFunctionsWithMockAdmin() {
                 err.code = 'functions/not-found';
                 throw err;
               }
+              if (payload && payload.mode === 'internal_raw') {
+                const err = new Error('internal');
+                err.code = 'functions/internal';
+                throw err;
+              }
               return { data: { success: true, temporaryPassword: 'Rent@7788', isFirstLogin: true } };
             };
           }
@@ -711,7 +716,32 @@ function loadCloudFunctionsWithMockAdmin() {
       () => svc.callPgCloudFunction('resetPgTenantPassword', { pgTenantId: 'pgt-1', mode: 'not_found' }),
       (e) => e && e.code === 'FUNCTIONS_UNAVAILABLE' && /us-central1/.test(e.message)
     );
-    console.log('PASS [RA-6]: Frontend official Firebase Functions SDK httpsCallable (us-central1) and error mapping verified.');
+
+    await assert.rejects(
+      () => svc.callPgCloudFunction('resetPgTenantPassword', { pgTenantId: 'pgt-1', mode: 'internal_raw' }),
+      (e) => e && e.code === 'FUNCTIONS_UNAVAILABLE' && /not deployed|Blaze/i.test(e.message) && e.message !== 'internal'
+    );
+
+    // Verify reused_linked account without vault never attempts to retrieve old password
+    svc.state.pgTenants.push({
+      id: 'pgt-reused-1',
+      ownerId: 'owner-1',
+      pgId: 'pg-1',
+      name: 'Reused Tenant',
+      mobileNumber: '9000011111',
+      tenantAuthUid: 'uid-existing-900',
+      accountStatus: 'reused_linked',
+      loginStatus: 'active',
+      isFirstLogin: true,
+      hasTempCredentialVault: false,
+      status: 'active'
+    });
+    const reusedReveal = await svc.revealPgTenantTempPassword('pgt-reused-1', { ownerId: 'owner-1' });
+    assert.equal(reusedReveal.available, false);
+    assert.equal(reusedReveal.reason, 'REUSED_ACCOUNT_NO_TEMP_CREDENTIAL');
+    assert.equal(reusedReveal.temporaryPassword, null);
+
+    console.log('PASS [RA-6]: Frontend official Firebase Functions SDK httpsCallable (us-central1), internal error mapping, and reused-account guard verified.');
   }
 
   console.log('\nALL RENTORA PG REAL-ACCOUNT FIXES TESTS PASSED!');

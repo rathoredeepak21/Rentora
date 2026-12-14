@@ -228,6 +228,7 @@ export function mapPgPaymentToPaymentSubmission(
     paymentMethod: normalizePgPaymentMethod(raw.paymentMethod),
     transactionId: ref || undefined,
     transactionReference: raw.transactionReference ? String(raw.transactionReference) : undefined,
+    sourcePaymentSubmissionId: raw.sourcePaymentSubmissionId ? String(raw.sourcePaymentSubmissionId) : undefined,
     notes: raw.notes ? String(raw.notes) : undefined,
     status: 'approved',
     submittedAt: paymentDate || String(raw.createdAt || ''),
@@ -256,9 +257,16 @@ export function mergePaymentsSorted(
   propertyPayments: PaymentSubmission[],
   pgPayments: PaymentSubmission[]
 ): PaymentSubmission[] {
+  const supersededIds = new Set<string>();
+  for (const p of pgPayments) {
+    if (p.sourcePaymentSubmissionId) {
+      supersededIds.add(p.sourcePaymentSubmissionId);
+    }
+  }
+
   const byId = new Map<string, PaymentSubmission>();
   for (const p of propertyPayments) {
-    if (p.id) byId.set(p.id, p);
+    if (p.id && !supersededIds.has(p.id)) byId.set(p.id, p);
   }
   for (const p of pgPayments) {
     if (p.id) byId.set(p.id, p);

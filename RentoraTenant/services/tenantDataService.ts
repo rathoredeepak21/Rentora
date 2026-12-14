@@ -419,12 +419,24 @@ export const tenantDataService = {
         onUpdate([]);
         return () => {};
       }
+      let latestPgBillPayments: PaymentSubmission[] = [];
+      let latestSubPayments: PaymentSubmission[] = [];
+      const emitCombined = () => {
+        onUpdate(mergePaymentsSorted(latestSubPayments, latestPgBillPayments));
+      };
+
       const pgBillPaymentsQuery = query(
         collection(db, 'pg_payments'),
         where('tenantAuthUid', '==', uid),
         limit(100)
       );
-      return onSnapshot(
+      const subPaymentsQuery = query(
+        collection(db, 'payments'),
+        where('tenantAuthUid', '==', uid),
+        limit(100)
+      );
+
+      const unsubPg = onSnapshot(
         pgBillPaymentsQuery,
         (snapshot) => {
           const list: PaymentSubmission[] = [];
@@ -438,13 +450,37 @@ export const tenantDataService = {
               list.push(mapPgPaymentToPaymentSubmission(docSnap.id, raw));
             }
           });
-          onUpdate(mergePaymentsSorted([], list));
+          latestPgBillPayments = list;
+          emitCombined();
         },
         (error) => {
           console.error('Error fetching PG bill payments:', error);
           if (onError) onError(error);
         }
       );
+
+      const unsubSub = onSnapshot(
+        subPaymentsQuery,
+        (snapshot) => {
+          const list: PaymentSubmission[] = [];
+          snapshot.forEach((docSnap) => {
+            const raw = docSnap.data() as Omit<PaymentSubmission, 'id'>;
+            if (raw.billId === billId) {
+              list.push({ id: docSnap.id, ...raw });
+            }
+          });
+          latestSubPayments = list;
+          emitCombined();
+        },
+        (error) => {
+          console.warn('Error fetching PG bill submissions:', error);
+        }
+      );
+
+      return () => {
+        unsubPg();
+        unsubSub();
+      };
     }
 
     const billPaymentsQuery = query(

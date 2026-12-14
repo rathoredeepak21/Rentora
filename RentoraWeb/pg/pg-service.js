@@ -3564,6 +3564,400 @@
     return { bill: updatedDecorated || pgState.pgBills.find(b => b.id === billId), payment: createdPayment };
   }
 
+  function isPgSubmittedPayment(payment) {
+    if (!payment) return false;
+    if (String(payment.billId || '').startsWith('pgbill_')) return true;
+    if ((pgState.pgBills || []).some(b => b.id === payment.billId)) return true;
+    if ((pgState.pgTenants || []).some(t => t.id === payment.tenantId)) return true;
+    if ((pgState.pgProperties || []).some(pg => pg.id === payment.propertyId)) return true;
+    return false;
+  }
+
+  function getPendingPgPayments(pgIdFilter = 'all', callerOptions = {}) {
+    const user = getAuthUser();
+    const callerOwnerId = callerOptions.ownerId || (user ? user.uid : null);
+    const resolvedPg = pgIdFilter && pgIdFilter !== 'all' ? pgIdFilter : 'all';
+
+    const billMap = new Map((pgState.pgBills || []).map(b => [b.id, b]));
+    const tenantMap = new Map((pgState.pgTenants || []).map(t => [t.id, t]));
+    const pgMap = new Map((pgState.pgProperties || []).map(pg => [pg.id, pg]));
+
+    return (pgState.legacyPayments || [])
+      .filter(p => {
+        if (!p || String(p.status || '').toLowerCase() !== 'pending') return false;
+        if (!isPgSubmittedPayment(p)) return false;
+        if (!isDemo() && callerOwnerId && p.ownerId && p.ownerId !== callerOwnerId) return false;
+        const bill = billMap.get(p.billId);
+        const tenant = tenantMap.get(p.tenantId);
+        const pgId = p.propertyId || (bill && bill.pgId) || (tenant && tenant.pgId) || '';
+        if (resolvedPg !== 'all' && pgId !== resolvedPg) return false;
+        return true;
+      })
+      .map(p => {
+        const bill = billMap.get(p.billId) || null;
+        const tenant = tenantMap.get(p.tenantId) || null;
+        const pgId = p.propertyId || (bill && bill.pgId) || (tenant && tenant.pgId) || '';
+        const pg = pgMap.get(pgId) || null;
+        const rawMethod = String(p.paymentMethod || 'upi').toLowerCase();
+        const methodLabel = rawMethod === 'upi'
+          ? 'UPI'
+          : rawMethod === 'cash'
+            ? 'Cash'
+            : (rawMethod === 'bank_transfer' || rawMethod === 'bank transfer')
+              ? 'Bank Transfer'
+              : 'Other';
+        return {
+          ...p,
+          pgId,
+          pgName: (pg && pg.name) || (bill && bill.pgName) || (tenant && tenant.pgName) || 'PG Property',
+          tenantName: (tenant && tenant.name) || (bill && bill.tenantName) || 'PG Tenant',
+          roomNumber: (bill && bill.roomNumber) || (tenant && tenant.roomNumber) || '—',
+          bedNumber: (bill && bill.bedNumber) || (tenant && tenant.bedNumber) || '—',
+          billNumber: (bill && bill.billNumber) || p.billId || '—',
+          billingMonth: (bill && bill.billingMonth) || '',
+          billRemainingAmount: bill ? Number(bill.remainingAmount || 0) : null,
+          billTotalPayable: bill ? Number(bill.totalPayable || 0) : null,
+          paymentMethodLabel: methodLabel,
+          transactionReference: String(p.transactionId || p.transactionReference || '').trim(),
+          amount: Number(p.amount ?? p.amountPaid ?? 0),
+          submittedAt: p.submittedAt || p.createdAt || ''
+        };
+      })
+      .sort((a, b) => String(b.submittedAt || b.createdAt || '').localeCompare(String(a.submittedAt || a.createdAt || '')));
+  }
+
+  async function approvePendingPgPayment(paymentId, callerOptions = {}) {
+    if (!paymentId) throw new Error('Payment submission ID is required.');
+    const subIdx = (pgState.legacyPayments || []).findIndex(p => p.id === paymentId);
+    if (subIdx === -1) throw new Error('Submitted payment record not found.');
+    const submission = pgState.legacyPayments[subIdx];
+
+    if (!isPgSubmittedPayment(submission)) {
+      throw new Error('This payment does not belong to PG Management.');
+    }
+
+    const user = getAuthUser();
+    const callerOwnerId = callerOptions.ownerId || (user ? user.uid : 'demo-user-1');
+    if (!isDemo() && callerOwnerId && submission.ownerId && submission.ownerId !== callerOwnerId) {
+      throw new Error('Unauthorized: Only the PG owner can approve this payment.');
+    }
+    if (String(submission.status || '').toLowerCase() !== 'pending') {
+      throw new Error(`Payment is already ${submission.status}. Duplicate approval is not allowed.`);
+    }
+
+    const billId = submission.billId;
+    const rawTarget = (pgState.pgBills || []).find(b => b.id === billId);
+    if (!rawTarget) throw new Error('Related PG monthly bill not found.');
+    if (!isDemo() && callerOwnerId && rawTarget.ownerId && rawTarget.ownerId !== callerOwnerId) {
+      throw new Error('Unauthorized: Bill ownership mismatch.');
+    }
+
+    const amount = Math.round(Number(submission.amount ?? submission.amountPaid ?? 0) * 100) / 100;
+    if (amount <= 0) throw new Error('Payment amount must be greater than ₹0.');
+
+    const idempotencyKey = `tenant_submission_${paymentId}`;
+    if ((pgState.pgPayments || []).some(p => p.sourcePaymentSubmissionId === paymentId || p.idempotencyKey === idempotencyKey)) {
+      throw new Error('This payment submission has already been approved and allocated.');
+    }
+
+    const txRef = String(submission.transactionId || submission.transactionReference || '').trim();
+    if (txRef) {
+      const dupUtr = (pgState.pgPayments || []).some(p =>
+        p.pgTenantId === rawTarget.pgTenantId &&
+        p.paymentCategory === 'monthly_rent' &&
+        String(p.transactionReference || '').trim().toLowerCase() === txRef.toLowerCase()
+      );
+      if (dupUtr) {
+        throw new Error(`Duplicate UTR/Reference "${txRef}" has already been approved for this tenant.`);
+      }
+    }
+
+    const rawMethod = String(submission.paymentMethod || 'upi').toLowerCase();
+    const methodLabel = rawMethod === 'upi'
+      ? 'UPI'
+      : rawMethod === 'cash'
+        ? 'Cash'
+        : (rawMethod === 'bank_transfer' || rawMethod === 'bank transfer')
+          ? 'Bank Transfer'
+          : 'Other';
+    const validatedMethod = validatePaymentMethodAndRef(
+      methodLabel,
+      txRef,
+      amount,
+      'Tenant App Payment Approval'
+    );
+
+    const tenantBillsRaw = (pgState.pgBills || []).filter(b => b.pgTenantId === rawTarget.pgTenantId && b.status !== 'cancelled');
+    const decoratedBills = decoratePgBillsForTenant(tenantBillsRaw);
+    const decoratedTarget = decoratedBills.find(b => b.id === billId);
+    if (!decoratedTarget) throw new Error('Unable to resolve target bill balance.');
+    if (decoratedTarget.remainingAmount <= 0) {
+      throw new Error(`Bill ${rawTarget.billNumber} is already fully paid.`);
+    }
+    if (amount > decoratedTarget.remainingAmount) {
+      throw new Error(`Submitted amount (₹${amount.toLocaleString('en-IN')}) exceeds remaining bill balance (₹${decoratedTarget.remainingAmount.toLocaleString('en-IN')}).`);
+    }
+
+    const targetIdx = decoratedBills.findIndex(b => b.id === billId);
+    const eligibleToPay = decoratedBills.slice(0, targetIdx + 1).filter(b => b.currentBillRemaining > 0 || b.id === billId);
+    let leftToAllocate = amount;
+    const billMutations = [];
+
+    for (const decBill of eligibleToPay) {
+      if (leftToAllocate <= 0) break;
+      const isOldestWithPriorOpening = decBill.id === decoratedBills[0].id && decBill.previousDueRemaining > 0;
+      const maxCapForThisDoc = isOldestWithPriorOpening
+        ? (decBill.currentBillRemaining + decBill.previousDueRemaining)
+        : decBill.currentBillRemaining;
+      const slice = Math.min(leftToAllocate, maxCapForThisDoc);
+      if (slice <= 0) continue;
+
+      leftToAllocate -= slice;
+      const origDoc = tenantBillsRaw.find(b => b.id === decBill.id);
+      const nextPaid = Number(origDoc.paidAmount || 0) + slice;
+      const targetCap = (origDoc.id === decoratedBills[0].id) ? decBill.totalPayable : decBill.netCurrentRent;
+      const nextRemaining = Math.max(0, targetCap - nextPaid);
+      const nextStatus = nextRemaining === 0 ? 'paid' : 'partial';
+
+      billMutations.push({
+        billId: origDoc.id,
+        billNumber: origDoc.billNumber,
+        billingMonth: origDoc.billingMonth,
+        allocatedAmount: slice,
+        nextPaidAmount: nextPaid,
+        nextRemainingAmount: nextRemaining,
+        nextPaymentStatus: nextStatus
+      });
+    }
+
+    if (leftToAllocate > 0 && billMutations.length === 0) {
+      const nextPaid = Number(rawTarget.paidAmount || 0) + amount;
+      const nextRem = Math.max(0, Number(rawTarget.totalPayable || 0) - nextPaid);
+      billMutations.push({
+        billId: rawTarget.id,
+        billNumber: rawTarget.billNumber,
+        billingMonth: rawTarget.billingMonth,
+        allocatedAmount: amount,
+        nextPaidAmount: nextPaid,
+        nextRemainingAmount: nextRem,
+        nextPaymentStatus: nextRem === 0 ? 'paid' : 'partial'
+      });
+    }
+
+    const now = new Date().toISOString();
+    const paymentDate = String((submission.submittedAt || now).split('T')[0]);
+    const receiptNumber = generateNextPgReceiptNumber(pgState.pgPayments);
+    const remainingAfterPayment = Math.max(0, decoratedTarget.remainingAmount - amount);
+
+    const pgPaymentDoc = {
+      receiptNumber,
+      ownerId: rawTarget.ownerId,
+      pgId: rawTarget.pgId,
+      roomId: rawTarget.roomId || null,
+      roomNumber: rawTarget.roomNumber || '—',
+      bedId: rawTarget.bedId || null,
+      bedNumber: rawTarget.bedNumber || '—',
+      pgTenantId: rawTarget.pgTenantId,
+      tenantName: rawTarget.tenantName,
+      tenantAuthUid: rawTarget.tenantAuthUid || submission.tenantAuthUid || null,
+      pgBillId: rawTarget.id,
+      billNumber: rawTarget.billNumber,
+      paymentCategory: 'monthly_rent',
+      billingPeriod: rawTarget.billingMonth,
+      sharingType: rawTarget.sharingType || '—',
+      foodPreference: rawTarget.foodPreference || 'Not Specified',
+      expectedAmount: decoratedTarget.totalPayable,
+      amount,
+      remainingBalanceAfterPayment: remainingAfterPayment,
+      paymentDate,
+      paymentMethod: validatedMethod.paymentMethod,
+      transactionReference: validatedMethod.transactionReference,
+      paymentStatusAtTime: remainingAfterPayment === 0 ? 'paid' : 'partial',
+      allocations: billMutations.map(m => ({ billId: m.billId, billNumber: m.billNumber, billingMonth: m.billingMonth, amount: m.allocatedAmount })),
+      sourcePaymentSubmissionId: paymentId,
+      idempotencyKey,
+      approvedBy: callerOwnerId,
+      approvedAt: now,
+      notes: `Tenant App payment approved (${receiptNumber}) for ${rawTarget.billingMonth}`,
+      createdAt: now
+    };
+
+    const ledgerDoc = {
+      ownerId: rawTarget.ownerId,
+      pgId: rawTarget.pgId,
+      pgTenantId: rawTarget.pgTenantId,
+      tenantAuthUid: rawTarget.tenantAuthUid || submission.tenantAuthUid || null,
+      billId: rawTarget.id,
+      billNumber: rawTarget.billNumber,
+      sourcePaymentSubmissionId: paymentId,
+      transactionType: 'monthly_rent_payment_approved',
+      amount,
+      transactionDate: paymentDate,
+      paymentMethod: validatedMethod.paymentMethod,
+      transactionReference: validatedMethod.transactionReference,
+      status: 'approved',
+      effectiveMonth: rawTarget.billingMonth,
+      notes: `Tenant App payment approved (${receiptNumber}) for bill ${rawTarget.billNumber}`,
+      createdAt: now
+    };
+
+    const fbDb = getDb();
+    let createdPgPayment;
+    let createdLedger;
+
+    if (user && !isDemo() && fbDb) {
+      const subRef = fbDb.collection('payments').doc(paymentId);
+      const pgPayRef = fbDb.collection('pg_payments').doc();
+      const ledgerRef = fbDb.collection('pg_financial_ledger').doc();
+      ledgerDoc.pgPaymentId = pgPayRef.id;
+
+      await fbDb.runTransaction(async (tx) => {
+        const subSnap = await tx.get(subRef);
+        if (!subSnap.exists) throw new Error('Submitted payment record no longer exists.');
+        const liveSub = subSnap.data();
+        if (liveSub.ownerId !== callerOwnerId) {
+          throw new Error('Unauthorized: Only the PG owner can approve this payment.');
+        }
+        if (String(liveSub.status || '').toLowerCase() !== 'pending') {
+          throw new Error(`Payment is already ${liveSub.status}. Duplicate approval is not allowed.`);
+        }
+
+        const liveSnaps = [];
+        for (const m of billMutations) {
+          const bRef = fbDb.collection('pg_bills').doc(m.billId);
+          const snap = await tx.get(bRef);
+          if (!snap.exists) throw new Error(`Bill ${m.billNumber} no longer exists.`);
+          liveSnaps.push({ ref: bRef, data: snap.data(), mutation: m });
+        }
+
+        for (const item of liveSnaps) {
+          const cap = Number(item.data.totalPayable || item.data.currentRent || 0);
+          const livePaid = Number(item.data.paidAmount || 0);
+          if (livePaid + item.mutation.allocatedAmount > cap) {
+            throw new Error(`Concurrent payment conflict on bill ${item.mutation.billNumber}. Refresh and verify remaining balance.`);
+          }
+        }
+
+        tx.update(subRef, {
+          status: 'approved',
+          verifiedAt: now,
+          approvedBy: callerOwnerId,
+          pgPaymentId: pgPayRef.id,
+          receiptNumber,
+          updatedAt: now
+        });
+        tx.set(pgPayRef, pgPaymentDoc);
+        for (const item of liveSnaps) {
+          tx.update(item.ref, {
+            paidAmount: item.mutation.nextPaidAmount,
+            remainingAmount: item.mutation.nextRemainingAmount,
+            paymentStatus: item.mutation.nextPaymentStatus,
+            updatedAt: now
+          });
+        }
+        tx.set(ledgerRef, ledgerDoc);
+      });
+
+      createdPgPayment = { id: pgPayRef.id, ...pgPaymentDoc };
+      createdLedger = { id: ledgerRef.id, ...ledgerDoc };
+    } else {
+      const simPayId = `pgpay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      ledgerDoc.pgPaymentId = simPayId;
+      createdPgPayment = { id: simPayId, ...pgPaymentDoc };
+      createdLedger = { id: `pgled_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ...ledgerDoc };
+    }
+
+    // Update local state cleanly
+    pgState.legacyPayments[subIdx] = {
+      ...submission,
+      status: 'approved',
+      verifiedAt: now,
+      approvedBy: callerOwnerId,
+      pgPaymentId: createdPgPayment.id,
+      receiptNumber,
+      updatedAt: now
+    };
+    billMutations.forEach(m => {
+      const idx = pgState.pgBills.findIndex(b => b.id === m.billId);
+      if (idx !== -1) {
+        pgState.pgBills[idx] = {
+          ...pgState.pgBills[idx],
+          paidAmount: m.nextPaidAmount,
+          remainingAmount: m.nextRemainingAmount,
+          paymentStatus: m.nextPaymentStatus,
+          updatedAt: now
+        };
+      }
+    });
+    if (!pgState.pgPayments.some(p => p.id === createdPgPayment.id)) {
+      pgState.pgPayments.push(createdPgPayment);
+    }
+    if (!pgState.pgFinancialLedger.some(l => l.id === createdLedger.id)) {
+      pgState.pgFinancialLedger.push(createdLedger);
+    }
+
+    notifyRender();
+    return { submission: pgState.legacyPayments[subIdx], payment: createdPgPayment, ledger: createdLedger };
+  }
+
+  async function rejectPendingPgPayment(paymentId, reason, callerOptions = {}) {
+    if (!paymentId) throw new Error('Payment submission ID is required.');
+    const trimmedReason = String(reason || '').trim();
+    if (!trimmedReason) throw new Error('Please enter a rejection reason.');
+
+    const subIdx = (pgState.legacyPayments || []).findIndex(p => p.id === paymentId);
+    if (subIdx === -1) throw new Error('Submitted payment record not found.');
+    const submission = pgState.legacyPayments[subIdx];
+
+    if (!isPgSubmittedPayment(submission)) {
+      throw new Error('This payment does not belong to PG Management.');
+    }
+
+    const user = getAuthUser();
+    const callerOwnerId = callerOptions.ownerId || (user ? user.uid : 'demo-user-1');
+    if (!isDemo() && callerOwnerId && submission.ownerId && submission.ownerId !== callerOwnerId) {
+      throw new Error('Unauthorized: Only the PG owner can reject this payment.');
+    }
+    if (String(submission.status || '').toLowerCase() !== 'pending') {
+      throw new Error(`Payment is already ${submission.status} and cannot be rejected.`);
+    }
+
+    const now = new Date().toISOString();
+    const fbDb = getDb();
+    if (user && !isDemo() && fbDb) {
+      const subRef = fbDb.collection('payments').doc(paymentId);
+      await fbDb.runTransaction(async (tx) => {
+        const subSnap = await tx.get(subRef);
+        if (!subSnap.exists) throw new Error('Submitted payment record no longer exists.');
+        const liveSub = subSnap.data();
+        if (liveSub.ownerId !== callerOwnerId) {
+          throw new Error('Unauthorized: Only the PG owner can reject this payment.');
+        }
+        if (String(liveSub.status || '').toLowerCase() !== 'pending') {
+          throw new Error(`Payment is already ${liveSub.status} and cannot be rejected.`);
+        }
+        tx.update(subRef, {
+          status: 'rejected',
+          rejectionReason: trimmedReason,
+          rejectedAt: now,
+          rejectedBy: callerOwnerId,
+          updatedAt: now
+        });
+      });
+    }
+
+    pgState.legacyPayments[subIdx] = {
+      ...submission,
+      status: 'rejected',
+      rejectionReason: trimmedReason,
+      rejectedAt: now,
+      rejectedBy: callerOwnerId,
+      updatedAt: now
+    };
+    notifyRender();
+    return pgState.legacyPayments[subIdx];
+  }
+
   function getPgBillPayments(billId) {
     return (pgState.pgPayments || [])
       .filter(p =>
@@ -5078,8 +5472,8 @@
         const code = String((sdkErr && sdkErr.code) || '');
         const msg = String((sdkErr && sdkErr.message) || '');
         if (code === 'functions/not-found' || code === 'functions/unimplemented' || code === 'functions/unavailable' ||
-            (code === 'functions/internal' && !msg)) {
-          const err = new Error(`Cloud Function "${functionName}" is unreachable on Firebase project ${projectId} (region us-central1). Confirm the function is deployed.`);
+            (code === 'functions/internal' && (!msg || msg === 'internal'))) {
+          const err = new Error(`Cloud Function "${functionName}" is unreachable or not deployed on Firebase project ${projectId} (region us-central1). Deploy Firebase Functions (requires Blaze plan) to use this feature.`);
           err.code = 'FUNCTIONS_UNAVAILABLE';
           throw err;
         }
@@ -5146,6 +5540,17 @@
     if (!profile) throw new Error('PG Tenant not found.');
     if (!profile.tenantAuthUid) {
       throw new Error('Tenant App login account has not been created yet.');
+    }
+
+    // Strict Security: Reused existing accounts never expose their old password
+    if (profile.accountStatus === 'reused_linked' && !profile.hasTempCredentialVault) {
+      return {
+        available: false,
+        reason: 'REUSED_ACCOUNT_NO_TEMP_CREDENTIAL',
+        isFirstLogin: Boolean(profile.isFirstLogin),
+        temporaryPassword: null,
+        message: 'Existing reused account password cannot be retrieved. Use Reset Password to generate a new temporary password.'
+      };
     }
 
     // Strict Security: Once first login is completed, never reveal any password
@@ -6204,6 +6609,9 @@
     generatePgBillForTenant,
     generateBulkPgBills,
     recordPgBillPayment,
+    getPendingPgPayments,
+    approvePendingPgPayment,
+    rejectPendingPgPayment,
     getPgBillPayments,
     getPgTenantBills,
     computePgBillingSummary,

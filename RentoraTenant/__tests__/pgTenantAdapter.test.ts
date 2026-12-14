@@ -143,11 +143,17 @@ assert.strictEqual(mergedBills[0].billingMonth, '2026-12');
 assert.strictEqual(mergedBills[1].billingMonth, '2026-11');
 
 const mergedPayments = mergePaymentsSorted(
-  [{ ...mappedPayment, id: 'pay_prop_1', isPgPayment: false, submittedAt: '2026-11-05' }],
-  [mappedPayment]
+  [
+    { ...mappedPayment, id: 'pay_prop_1', isPgPayment: false, submittedAt: '2026-11-05' },
+    { ...mappedPayment, id: 'sub_approved_1', isPgPayment: false, status: 'approved', submittedAt: '2026-12-05' },
+    { ...mappedPayment, id: 'sub_rejected_1', isPgPayment: false, status: 'rejected', rejectionReason: 'UTR mismatch', submittedAt: '2026-12-04' }
+  ],
+  [{ ...mappedPayment, sourcePaymentSubmissionId: 'sub_approved_1' }]
 );
-assert.strictEqual(mergedPayments.length, 2);
+assert.strictEqual(mergedPayments.length, 3);
 assert.strictEqual(mergedPayments[0].id, 'pgpay_1');
-assert.strictEqual(mergedPayments[1].id, 'pay_prop_1');
+assert.strictEqual(mergedPayments[1].id, 'sub_rejected_1');
+assert.strictEqual(mergedPayments[1].rejectionReason, 'UTR mismatch');
+assert.strictEqual(mergedPayments[2].id, 'pay_prop_1');
 
 console.log('ALL PG TENANT ADAPTER TESTS PASSED (4/4)');

@@ -211,6 +211,7 @@ export interface PaymentSubmission {
   sharingType?: string;
   foodPreference?: string;
   transactionReference?: string;
+  sourcePaymentSubmissionId?: string;
   notes?: string;
   
   createdAt?: string;

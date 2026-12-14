@@ -144,6 +144,7 @@
     renderPgRoomOverviewCard();
     renderPgSummaryDonut();
     renderPgRecentTenantsCard();
+    if (typeof renderPgDashboardPendingPayments === 'function') renderPgDashboardPendingPayments();
     if (typeof renderPgDashboardBusinessInsights === 'function') renderPgDashboardBusinessInsights();
     renderPgRoutePanel(svc().state.activeRoute || 'dashboard');
   }
@@ -3446,8 +3447,9 @@
     const isDisabled = String(tenant.loginStatus || 'not_created').toLowerCase() === 'disabled';
     const hasAccount = Boolean(tenant.tenantAuthUid) || tenant.loginStatus === 'active' || tenant.loginStatus === 'disabled';
     const isFirstLoginPending = hasAccount && Boolean(tenant.isFirstLogin);
+    const isReusedWithoutVault = tenant.accountStatus === 'reused_linked' && !tenant.hasTempCredentialVault;
     const revealState = (_pgTenantUiState.revealedTempPassByTenantId || {})[tenant.id] || null;
-    if (!isFirstLoginPending && revealState) {
+    if ((!isFirstLoginPending || isReusedWithoutVault) && revealState) {
       delete _pgTenantUiState.revealedTempPassByTenantId[tenant.id];
     }
 
@@ -3490,6 +3492,20 @@
       passwordSectionHtml = `
         <div style="margin-top:12px;padding:12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:0.82rem;color:#64748B;">
           No Rentora Tenant App login account has been created for this tenant.
+        </div>
+      `;
+    } else if (isFirstLoginPending && isReusedWithoutVault) {
+      passwordSectionHtml = `
+        <div id="pgTempPassLifecycleBox" style="margin-top:12px;padding:14px;border-radius:12px;background:#EFF6FF;border:1px solid #BFDBFE;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:0.78rem;font-weight:700;color:#1E40AF;text-transform:uppercase;letter-spacing:0.03em;">Reused Existing Account — Existing Password Not Retrievable</div>
+              <div style="font-size:0.8rem;color:#1D4ED8;margin-top:2px;">
+                This tenant is linked to an existing Rentora Tenant App account. Existing passwords are never stored or retrievable. Use <strong>Reset Password</strong> above to generate a new temporary password if needed.
+              </div>
+            </div>
+            <span id="pgTempPasswordMaskedValue" style="font-family:monospace;font-size:1.05rem;font-weight:800;padding:6px 12px;border-radius:8px;background:#FFFFFF;border:1px solid #93C5FD;color:#475569;letter-spacing:0.16em;">••••••••••••</span>
+          </div>
         </div>
       `;
     } else if (isFirstLoginPending) {
@@ -4662,6 +4678,9 @@
         </div>
       </div>
 
+      <!-- Pending Tenant App Payment Verifications -->
+      ${renderPgPendingPaymentsSectionMarkup(resolvedPg)}
+
       <!-- Filters & Bills Table -->
       <div class="pg-card" style="margin-bottom:18px;">
         <div class="pg-billing-filters-bar">
@@ -5203,6 +5222,185 @@
       </div>
     `;
   }
+
+  function formatPgSubmissionTimestamp(isoStr) {
+    if (!isoStr) return '—';
+    try {
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return String(isoStr);
+      return d.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch (_) {
+      return String(isoStr);
+    }
+  }
+
+  function renderPgPendingPaymentsSectionMarkup(pgIdFilter = 'all', isOverview = false) {
+    if (typeof svc().getPendingPgPayments !== 'function') return '';
+    const pending = svc().getPendingPgPayments(pgIdFilter);
+    if (isOverview && pending.length === 0) return '';
+
+    return `
+      <div class="pg-card" id="${isOverview ? 'pgOverviewPendingPaymentsCard' : 'pgBillingPendingPaymentsCard'}" style="margin-bottom:18px;border:1.5px solid ${pending.length > 0 ? '#FCD34D' : '#E2E8F0'};">
+        <div class="pg-card-header" style="margin-bottom:12px;">
+          <div>
+            <div class="pg-card-title" style="display:flex;align-items:center;gap:8px;">
+              Pending Payment Verifications
+              <span class="pg-status-badge ${pending.length > 0 ? 'pg-status-partial' : 'pg-status-paid'}">${pending.length} Pending</span>
+            </div>
+            <div class="pg-card-subtitle">Payments submitted by PG tenants from the Rentora Tenant App awaiting owner approval.</div>
+          </div>
+          ${isOverview ? `<button type="button" class="pg-link-btn" onclick="navigatePgRoute('billing')">Open Billing &amp; Payments →</button>` : ''}
+        </div>
+        ${pending.length === 0 ? `
+          <div class="pg-empty-box">No pending tenant payment submissions right now.</div>
+        ` : `
+          <div class="pg-table-wrap">
+            <table class="pg-table">
+              <thead>
+                <tr>
+                  <th>Tenant &amp; PG</th>
+                  <th>Room / Bed</th>
+                  <th>Related Bill</th>
+                  <th>Method &amp; UTR / Ref</th>
+                  <th>Submitted</th>
+                  <th style="text-align:right;">Amount</th>
+                  <th>Status</th>
+                  <th style="text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${pending.map(p => `
+                  <tr>
+                    <td>
+                      <strong>${esc(p.tenantName)}</strong>
+                      <div style="font-size:0.75rem;color:#64748B;">${esc(p.pgName)}</div>
+                    </td>
+                    <td>Room ${esc(p.roomNumber)} • Bed ${esc(p.bedNumber)}</td>
+                    <td>
+                      <div style="font-family:monospace;font-size:0.8rem;font-weight:700;">${esc(p.billNumber)}</div>
+                      <div style="font-size:0.74rem;color:#64748B;">${p.billingMonth ? esc(formatBillMonthLabel(p.billingMonth)) : 'Monthly Bill'}</div>
+                    </td>
+                    <td>
+                      <span class="pg-status-badge pg-badge-indigo">${esc(p.paymentMethodLabel)}</span>
+                      <div style="font-family:monospace;font-size:0.76rem;color:#334155;margin-top:3px;">${esc(p.transactionReference || '—')}</div>
+                    </td>
+                    <td style="font-size:0.78rem;color:#475569;">${esc(formatPgSubmissionTimestamp(p.submittedAt))}</td>
+                    <td style="text-align:right;font-weight:800;color:#0F172A;">${formatInr(p.amount)}</td>
+                    <td><span class="pg-status-badge pg-status-partial">Pending Verification</span></td>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <button type="button" class="pg-btn pg-btn-primary" style="padding:5px 10px;font-size:0.76rem;" onclick="openPgApprovePaymentConfirmModal('${esc(p.id)}')">Approve</button>
+                      <button type="button" class="pg-btn pg-btn-danger" style="padding:5px 10px;font-size:0.76rem;margin-left:4px;" onclick="openPgRejectPaymentModal('${esc(p.id)}')">Reject</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  function renderPgDashboardPendingPayments() {
+    const insightsEl = document.getElementById('pgDashboardBusinessInsights');
+    if (!insightsEl || !insightsEl.parentNode) return;
+    let host = document.getElementById('pgDashboardPendingPayments');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'pgDashboardPendingPayments';
+      insightsEl.parentNode.insertBefore(host, insightsEl);
+    }
+    const activePg = svc().state.activePgProperty;
+    host.innerHTML = renderPgPendingPaymentsSectionMarkup(activePg ? activePg.id : 'all', true);
+  }
+
+  window.openPgApprovePaymentConfirmModal = function (paymentId) {
+    const p = (svc().getPendingPgPayments('all') || []).find(item => item.id === paymentId);
+    if (!p) { toast('Pending payment not found.', 'error'); return; }
+
+    openPgDynamicModal(
+      'modalPgApprovePendingPayment',
+      `Approve Tenant Payment — ${esc(p.tenantName)}`,
+      `
+        <div class="pg-alert-banner pg-alert-info" style="margin-bottom:12px;">
+          Confirm that you have received <strong>${formatInr(p.amount)}</strong> via <strong>${esc(p.paymentMethodLabel)}</strong>${p.transactionReference ? ` (UTR/Ref: <code>${esc(p.transactionReference)}</code>)` : ''}.
+        </div>
+        <div class="pg-profile-kv-grid">
+          <div class="pg-profile-kv"><span>Tenant</span><strong>${esc(p.tenantName)}</strong></div>
+          <div class="pg-profile-kv"><span>PG &amp; Bed</span><strong>${esc(p.pgName)} • Rm ${esc(p.roomNumber)} • Bed ${esc(p.bedNumber)}</strong></div>
+          <div class="pg-profile-kv"><span>Related Bill</span><strong>${esc(p.billNumber)} (${p.billingMonth ? esc(formatBillMonthLabel(p.billingMonth)) : '—'})</strong></div>
+          <div class="pg-profile-kv"><span>Submitted At</span><strong>${esc(formatPgSubmissionTimestamp(p.submittedAt))}</strong></div>
+        </div>
+      `,
+      `
+        <button type="button" class="pg-btn pg-btn-secondary" onclick="closePgDynamicModal('modalPgApprovePendingPayment')">Cancel</button>
+        <button type="button" id="pgBtnConfirmApprovePayment" class="pg-btn pg-btn-primary" onclick="confirmPgApprovePendingPayment('${esc(paymentId)}')">Confirm Approve</button>
+      `
+    );
+  };
+
+  window.confirmPgApprovePendingPayment = async function (paymentId) {
+    const btn = document.getElementById('pgBtnConfirmApprovePayment');
+    if (btn) { btn.disabled = true; btn.textContent = 'Approving...'; }
+    try {
+      const res = await svc().approvePendingPgPayment(paymentId);
+      closePgDynamicModal('modalPgApprovePendingPayment');
+      toast(`Payment approved (${res && res.payment ? res.payment.receiptNumber : 'Receipt generated'}). Bill updated.`, 'success');
+    } catch (err) {
+      toast(err.message || 'Failed to approve payment', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm Approve'; }
+    }
+  };
+
+  window.openPgRejectPaymentModal = function (paymentId) {
+    const p = (svc().getPendingPgPayments('all') || []).find(item => item.id === paymentId);
+    if (!p) { toast('Pending payment not found.', 'error'); return; }
+
+    openPgDynamicModal(
+      'modalPgRejectPendingPayment',
+      `Reject Tenant Payment — ${esc(p.tenantName)}`,
+      `
+        <div class="pg-alert-banner pg-alert-warn" style="margin-bottom:12px;">
+          Rejecting <strong>${formatInr(p.amount)}</strong>${p.transactionReference ? ` (UTR/Ref: <code>${esc(p.transactionReference)}</code>)` : ''} will NOT update the bill balance. The rejection reason will be visible to the tenant.
+        </div>
+        <div class="form-group">
+          <label for="pgRejectPaymentReason">Rejection Reason <span style="color:#DC2626;">*</span></label>
+          <textarea id="pgRejectPaymentReason" class="form-control" rows="3" placeholder="e.g., UTR not found in bank statement, incorrect amount..."></textarea>
+        </div>
+      `,
+      `
+        <button type="button" class="pg-btn pg-btn-secondary" onclick="closePgDynamicModal('modalPgRejectPendingPayment')">Cancel</button>
+        <button type="button" id="pgBtnConfirmRejectPayment" class="pg-btn pg-btn-danger" onclick="confirmPgRejectPendingPayment('${esc(paymentId)}')">Confirm Reject</button>
+      `
+    );
+  };
+
+  window.confirmPgRejectPendingPayment = async function (paymentId) {
+    const reasonEl = document.getElementById('pgRejectPaymentReason');
+    const reason = reasonEl ? reasonEl.value.trim() : '';
+    if (!reason) {
+      toast('Please enter a rejection reason.', 'error');
+      return;
+    }
+    const btn = document.getElementById('pgBtnConfirmRejectPayment');
+    if (btn) { btn.disabled = true; btn.textContent = 'Rejecting...'; }
+    try {
+      await svc().rejectPendingPgPayment(paymentId, reason);
+      closePgDynamicModal('modalPgRejectPendingPayment');
+      toast('Payment submission rejected.', 'success');
+    } catch (err) {
+      toast(err.message || 'Failed to reject payment', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Confirm Reject'; }
+    }
+  };
 
   function renderPgDashboardBusinessInsights() {
     const container = document.getElementById('pgDashboardBusinessInsights');
