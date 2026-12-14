@@ -3263,53 +3263,136 @@
     }
   };
 
+  function credCopyRowHtml(label, value, copyBtnId, valueColor) {
+    const valStr = String(value || '').trim();
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;margin-bottom:8px;">
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:0.72rem;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.03em;">${esc(label)}</div>
+          <div style="font-family:monospace;font-size:0.95rem;font-weight:700;color:${valueColor || '#0F172A'};word-break:break-all;margin-top:2px;">${esc(valStr)}</div>
+        </div>
+        ${valStr ? `<button type="button" id="${esc(copyBtnId)}" class="pg-btn pg-btn-secondary" style="padding:5px 11px;font-size:0.76rem;flex-shrink:0;" data-cred="${esc(valStr)}" data-label="${esc(label)}" onclick="copyPgTenantCredentials(this.dataset.cred, this.dataset.label)">Copy</button>` : ''}
+      </div>
+    `;
+  }
+
   function openPgCredentialsModal(tenant, accountInfo) {
     const body = document.getElementById('modalPgTenantCredentialsBody');
     if (!body) return;
+
+    const currentUser = getCurrentUser();
+    const isDemoMode = Boolean(window.__rentoraState && window.__rentoraState.isDemoMode);
+    if (!isDemoMode && currentUser && tenant && tenant.ownerId && tenant.ownerId !== currentUser.uid) {
+      body.innerHTML = `<div class="pg-alert-banner pg-alert-error">Unauthorized: Cannot view credentials for another PG owner's tenant.</div>`;
+      if (typeof window.openModal === 'function') window.openModal('modalPgTenantCredentials');
+      return;
+    }
+
     if (!accountInfo || accountInfo.accountMode === 'not_created') {
       body.innerHTML = `
         <div class="pg-alert-banner pg-alert-info">
           <strong>${esc(tenant.name)}</strong> was allocated to Room ${esc(tenant.roomNumber)} • ${esc(tenant.bedNumber)} without Tenant App login credentials.
         </div>
       `;
-    } else if (accountInfo.accountMode === 'reused_linked') {
+      if (typeof window.openModal === 'function') window.openModal('modalPgTenantCredentials');
+      return;
+    }
+
+    const loginId = String(accountInfo.loginId || tenant.authLoginId || tenant.mobileNumber || tenant.mobile || '').trim();
+    const authEmail = String(accountInfo.authEmail || tenant.authEmail || (loginId ? `${loginId}@tenant.rentora.app` : '')).trim();
+    const mobileNum = String(accountInfo.mobileNumber || tenant.mobileNumber || tenant.mobile || loginId).trim();
+    const isReused = accountInfo.accountMode === 'reused_linked';
+    const validTempPass = !isReused && accountInfo.temporaryPassword && String(accountInfo.temporaryPassword).trim()
+      ? String(accountInfo.temporaryPassword).trim()
+      : null;
+
+    if (isReused) {
+      const allCredText = [
+        `Tenant Name: ${tenant.name}`,
+        `Tenant Login ID: ${loginId}`,
+        `Tenant App Auth Email: ${authEmail}`,
+        `Mobile Number: ${mobileNum}`,
+        'Existing account reused. Please use your existing password.'
+      ].join('\n');
+
       body.innerHTML = `
-        <div class="pg-alert-banner pg-alert-info" style="margin-bottom:12px;">
-          Existing Rentora Tenant App account was safely reused and linked for <strong>${esc(tenant.name)}</strong> (no duplicate Auth account created).
+        <div id="pgCredReusedNotice" class="pg-alert-banner pg-alert-info" style="margin-bottom:12px;">
+          Existing account reused. Tenant must use their existing password.
         </div>
         <div class="pg-cred-box">
-          <div class="pg-profile-kv"><span>Tenant Login ID</span><strong>${esc(accountInfo.loginId)}</strong></div>
-          <div class="pg-profile-kv" style="margin-top:8px;"><span>Tenant App Auth Email</span><strong>${esc(accountInfo.authEmail)}</strong></div>
+          ${credCopyRowHtml('Tenant Login ID', loginId, 'pgBtnCopyLoginId')}
+          ${credCopyRowHtml('Tenant App Auth Email', authEmail, 'pgBtnCopyAuthEmail')}
+          ${credCopyRowHtml('Tenant Mobile Number', mobileNum, 'pgBtnCopyMobile')}
+          <div style="padding:10px 12px;border-radius:10px;background:#FFFBEB;border:1px solid #FDE68A;font-size:0.8rem;color:#92400E;margin-bottom:10px;">
+            For security, existing permanent passwords are never retrieved or displayed.
+          </div>
+          <button type="button" id="pgBtnCopyAllCredentials" class="pg-btn pg-btn-primary" style="width:100%;" data-cred="${esc(allCredText)}" onclick="copyPgTenantCredentials(this.dataset.cred, 'All Credentials')">Copy All Credentials</button>
         </div>
       `;
     } else {
-      const credText = `Rentora Tenant App Login\nTenant: ${tenant.name}\nMobile Login ID: ${accountInfo.loginId}\nAuth Email: ${accountInfo.authEmail}\nTemporary Password: ${accountInfo.temporaryPassword}\nNote: Change temporary password on first login.`;
+      const allCredLines = [
+        `Tenant Name: ${tenant.name}`,
+        `Tenant Login ID: ${loginId}`,
+        `Tenant App Auth Email: ${authEmail}`,
+        `Mobile Number: ${mobileNum}`
+      ];
+      if (validTempPass) {
+        allCredLines.push(`Temporary Password: ${validTempPass}`);
+      }
+      const allCredText = allCredLines.join('\n');
+
       body.innerHTML = `
         <div class="pg-alert-banner pg-alert-info" style="margin-bottom:12px;">
-          Share these credentials with <strong>${esc(tenant.name)}</strong> now. For security, this temporary password is shown only once and is NOT stored in Firestore.
+          Share these credentials with <strong>${esc(tenant.name)}</strong> now. First login in Rentora Tenant App will require creating a personal password.
         </div>
         <div class="pg-cred-box">
-          <div class="pg-profile-kv-grid">
-            <div class="pg-profile-kv"><span>Mobile Login ID</span><strong style="font-family:monospace;">${esc(accountInfo.loginId)}</strong></div>
-            <div class="pg-profile-kv"><span>Temporary Password</span><strong style="font-family:monospace;color:#4F46E5;">${esc(accountInfo.temporaryPassword)}</strong></div>
-          </div>
-          <div style="margin-top:10px;font-size:0.78rem;color:#64748B;">
-            Auth Email: <code>${esc(accountInfo.authEmail)}</code> • First login inside Rentora Tenant App will enforce creating a new personal password.
-          </div>
-          <button type="button" class="pg-btn pg-btn-secondary" style="margin-top:12px;" data-cred="${esc(credText)}" onclick="copyPgTenantCredentials(this.dataset.cred)">Copy Login Credentials</button>
+          ${credCopyRowHtml('Tenant Login ID', loginId, 'pgBtnCopyLoginId')}
+          ${credCopyRowHtml('Tenant App Auth Email', authEmail, 'pgBtnCopyAuthEmail')}
+          ${credCopyRowHtml('Tenant Mobile Number', mobileNum, 'pgBtnCopyMobile')}
+          ${validTempPass
+            ? credCopyRowHtml('Temporary Password', validTempPass, 'pgBtnCopyTempPassword', '#4F46E5')
+            : `<div id="pgCredTempPassMissing" style="padding:10px 12px;border-radius:10px;background:#FEF2F2;border:1px solid #FECACA;font-size:0.8rem;color:#991B1B;margin-bottom:8px;">
+                Temporary password is unavailable in this session (${esc(accountInfo.vaultStatus || 'not retrieved')}). Use <strong>Reset Password</strong> on the Tenant Profile if needed.
+              </div>`}
+          <button type="button" id="pgBtnCopyAllCredentials" class="pg-btn pg-btn-primary" style="width:100%;margin-top:4px;" data-cred="${esc(allCredText)}" onclick="copyPgTenantCredentials(this.dataset.cred, 'All Credentials')">Copy All Credentials</button>
         </div>
       `;
     }
     if (typeof window.openModal === 'function') window.openModal('modalPgTenantCredentials');
   }
+  window.openPgCredentialsModal = openPgCredentialsModal;
 
-  window.copyPgTenantCredentials = function (text) {
+  window.copyPgTenantCredentials = function (text, label) {
+    const val = String(text || '');
+    if (!val) {
+      toast('Nothing to copy.', 'info');
+      return;
+    }
+    const successMsg = label ? `${label} copied to clipboard!` : 'Tenant credentials copied to clipboard!';
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => toast('Tenant credentials copied to clipboard!', 'success'));
+      navigator.clipboard.writeText(val)
+        .then(() => toast(successMsg, 'success'))
+        .catch(() => fallbackCopyText(val, successMsg));
     } else {
-      toast('Clipboard unavailable — please copy the credentials manually.', 'info');
+      fallbackCopyText(val, successMsg);
     }
   };
+
+  function fallbackCopyText(val, successMsg) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+      ta.remove();
+      toast(ok ? successMsg : 'Clipboard unavailable — please copy manually.', ok ? 'success' : 'info');
+    } catch (_) {
+      toast('Clipboard unavailable — please copy manually.', 'info');
+    }
+  }
 
   window.openPgTenantProfile = function (tenantId) {
     _pgTenantUiState.mode = 'profile';

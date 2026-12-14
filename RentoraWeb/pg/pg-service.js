@@ -1042,19 +1042,10 @@
           throw new Error(`Room number "${roomNumber}" already exists on ${floor} in ${pg.name}.`);
         }
 
-        // Deterministic document ID + transaction prevents concurrent/double-click duplicates atomically
+        // Deterministic document ID + single atomic transaction creates room + all beds together
         const deterministicRoomId = `pgr_${sanitizeDocKeyPart(pgId)}_${sanitizeDocKeyPart(floorKey)}_${sanitizeDocKeyPart(roomKey)}`;
         const roomRef = fbDb.collection('pg_rooms').doc(deterministicRoomId);
-        await fbDb.runTransaction(async (tx) => {
-          const snap = await tx.get(roomRef);
-          if (snap.exists) {
-            throw new Error(`Room number "${roomNumber}" already exists on ${floor} in ${pg.name}.`);
-          }
-          tx.set(roomRef, roomData);
-        });
-        createdRoom = { id: roomRef.id, ...roomData };
-
-        const batch = fbDb.batch();
+        const pendingBeds = [];
         for (let i = 1; i <= sharingCfg.totalBeds; i++) {
           const bedRef = fbDb.collection('pg_beds').doc();
           const bedData = {
@@ -1071,10 +1062,23 @@
             createdAt: now,
             updatedAt: now
           };
-          batch.set(bedRef, bedData);
-          createdBeds.push({ id: bedRef.id, ...bedData });
+          pendingBeds.push({ ref: bedRef, data: bedData });
         }
-        await batch.commit();
+
+        await fbDb.runTransaction(async (tx) => {
+          const snap = await tx.get(roomRef);
+          if (snap.exists) {
+            throw new Error(`Room number "${roomNumber}" already exists on ${floor} in ${pg.name}.`);
+          }
+          tx.set(roomRef, roomData);
+          pendingBeds.forEach(item => {
+            tx.set(item.ref, item.data);
+          });
+        });
+        createdRoom = { id: roomRef.id, ...roomData };
+        pendingBeds.forEach(item => {
+          createdBeds.push({ id: item.ref.id, ...item.data });
+        });
       } else {
         const dupAgain = pgState.pgRooms.find(
           r => r.pgId === pgId &&
@@ -2480,9 +2484,13 @@
       accountInfo: {
         created: createTenantLogin,
         accountMode,
+        ownerId,
+        tenantName: name,
         loginId: createTenantLogin ? cleanMobile : null,
         authEmail: createTenantLogin ? authEmail : null,
-        temporaryPassword: accountMode === 'new_created' ? issuedTempPassword : null,
+        mobileNumber: cleanMobile,
+        isFirstLogin,
+        temporaryPassword: accountMode === 'new_created' ? (issuedTempPassword || null) : null,
         vaultStatus
       }
     };

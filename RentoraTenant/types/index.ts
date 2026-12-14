@@ -12,12 +12,17 @@ export interface UserProfile {
   role: 'tenant' | 'landlord';
   name: string;
   email: string;
+  contactEmail?: string;
   phone: string;
   mobileNumber?: string;
   ownerId: string;
   tenantId: string;
   propertyId: string;
   unitId: string;
+  pgId?: string;
+  roomId?: string;
+  bedId?: string;
+  businessModule?: 'pg' | 'property' | string;
   isFirstLogin: boolean;
   loginPassword?: string;
   authSecret?: string;
@@ -53,10 +58,37 @@ export interface TenantDetails {
   occupation?: string;
   totalMembers?: number;
   idProofType?: string;
-  electricityBillType?: 'fixed' | 'perUnit' | 'none';
+  electricityBillType?: 'fixed' | 'perUnit' | 'none' | 'included';
+  electricityFixedAmount?: number;
+  electricityRatePerUnit?: number;
+  initialMeterReading?: number;
+  electricityPlan?: string;
   waterBillType?: 'fixed' | 'perUnit' | 'none';
   notificationTokens?: string[];
   notificationPreferences?: NotificationPreferences;
+  isPgTenant?: boolean;
+  pgId?: string;
+  pgName?: string;
+  roomId?: string;
+  roomNumber?: string;
+  floor?: string;
+  bedId?: string;
+  bedNumber?: string;
+  sharingType?: string;
+  foodPreference?: string;
+  applicableMonthlyRent?: number;
+  email?: string;
+  gender?: string;
+  currentAddress?: string;
+  emergencyContact?: string;
+  allocationDate?: string;
+  advancePeriod?: string;
+  advanceDueAmount?: number;
+  advancePaidAmount?: number;
+  advanceRemainingAmount?: number;
+  securityDepositAmount?: number;
+  securityDepositPaidAmount?: number;
+  securityDepositRemainingAmount?: number;
 }
 
 export type PaymentStatus = 'paid' | 'partial' | 'unpaid';
@@ -121,12 +153,22 @@ export interface Bill {
   currentBillRemaining?: number;
   monthWiseAccounting?: MonthWiseAccounting;
   
-  electricityBillType?: 'fixed' | 'perUnit' | 'none';
+  electricityBillType?: 'fixed' | 'perUnit' | 'none' | 'included';
   electricityFixedAmount?: number;
   electricityRatePerUnit?: number;
   waterBillType?: 'fixed' | 'perUnit' | 'none';
   waterFixedAmount?: number;
   waterRatePerUnit?: number;
+
+  isPgBill?: boolean;
+  pgId?: string;
+  pgName?: string;
+  roomNumber?: string;
+  bedNumber?: string;
+  sharingType?: string;
+  foodPreference?: string;
+  transferAdjustmentApplied?: number;
+  advanceCreditApplied?: number;
   
   createdAt: string;
   updatedAt: string;
@@ -157,6 +199,19 @@ export interface PaymentSubmission {
   rejectedAt?: string;
   rejectionReason?: string;
   parentPaymentId?: string;
+
+  isPgPayment?: boolean;
+  pgId?: string;
+  pgTenantId?: string;
+  pgBillId?: string;
+  billNumber?: string;
+  receiptNumber?: string;
+  paymentCategory?: string;
+  billingPeriod?: string;
+  sharingType?: string;
+  foodPreference?: string;
+  transactionReference?: string;
+  notes?: string;
   
   createdAt?: string;
 }
@@ -214,6 +269,8 @@ export interface Unit {
   unitNumber: string;
   floor?: string;
   status?: string;
+  bedNumber?: string;
+  sharingType?: string;
 }
 
 export interface BillSettings {

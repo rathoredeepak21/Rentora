@@ -112,8 +112,12 @@ export default function ProfileScreen() {
                 <MaterialCommunityIcons name="office-building" size={20} color={colors.primary} />
               </View>
               <View style={styles.detailTextCol}>
-                <Text style={[styles.detailLabel, { color: colors.textMuted }]}>Property Name</Text>
-                <Text style={[styles.detailValue, { color: colors.textPrimary }]}>{property?.name || 'Loading...'}</Text>
+                <Text style={[styles.detailLabel, { color: colors.textMuted }]}>
+                  {tenantDoc?.isPgTenant ? 'PG Property Name' : 'Property Name'}
+                </Text>
+                <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
+                  {tenantDoc?.pgName || property?.name || 'Loading...'}
+                </Text>
               </View>
             </View>
 
@@ -122,10 +126,62 @@ export default function ProfileScreen() {
                 <MaterialCommunityIcons name="door" size={20} color={colors.primary} />
               </View>
               <View style={styles.detailTextCol}>
-                <Text style={[styles.detailLabel, { color: colors.textMuted }]}>Room / Unit Number</Text>
-                <Text style={[styles.detailValue, { color: colors.textPrimary }]}>Unit {unit?.unitNumber || 'N/A'}</Text>
+                <Text style={[styles.detailLabel, { color: colors.textMuted }]}>
+                  {tenantDoc?.isPgTenant ? 'Room & Bed Allocation' : 'Room / Unit Number'}
+                </Text>
+                <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
+                  {tenantDoc?.isPgTenant
+                    ? `Room ${tenantDoc.roomNumber || '—'}${tenantDoc.bedNumber ? ` • Bed ${tenantDoc.bedNumber}` : ''}${tenantDoc.floor ? ` (${tenantDoc.floor})` : ''}`
+                    : `Unit ${unit?.unitNumber || 'N/A'}`}
+                </Text>
               </View>
             </View>
+
+            {tenantDoc?.isPgTenant && tenantDoc.sharingType ? (
+              <View style={styles.detailRow}>
+                <View style={[styles.detailIconBox, { backgroundColor: colors.primaryGlow }]}>
+                  <MaterialCommunityIcons name="bed-outline" size={20} color={colors.primary} />
+                </View>
+                <View style={styles.detailTextCol}>
+                  <Text style={[styles.detailLabel, { color: colors.textMuted }]}>Sharing & Food Plan</Text>
+                  <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
+                    {tenantDoc.sharingType} • {tenantDoc.foodPreference || 'Not Specified'}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            {tenantDoc?.isPgTenant ? (
+              <View style={styles.detailRow}>
+                <View style={[styles.detailIconBox, { backgroundColor: colors.primaryGlow }]}>
+                  <MaterialCommunityIcons name="flash-outline" size={20} color={colors.primary} />
+                </View>
+                <View style={styles.detailTextCol}>
+                  <Text style={[styles.detailLabel, { color: colors.textMuted }]}>Electricity Plan</Text>
+                  <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
+                    {tenantDoc.electricityBillType === 'fixed' && tenantDoc.electricityFixedAmount !== undefined
+                      ? `Fixed ₹${tenantDoc.electricityFixedAmount.toLocaleString('en-IN')}/month`
+                      : tenantDoc.electricityBillType === 'perUnit' && tenantDoc.electricityRatePerUnit !== undefined
+                      ? `Metered ₹${tenantDoc.electricityRatePerUnit}/unit`
+                      : tenantDoc.electricityPlan || 'Included / Standard'}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            {tenantDoc?.isPgTenant ? (
+              <View style={styles.detailRow}>
+                <View style={[styles.detailIconBox, { backgroundColor: colors.primaryGlow }]}>
+                  <MaterialCommunityIcons name="wallet-outline" size={20} color={colors.primary} />
+                </View>
+                <View style={styles.detailTextCol}>
+                  <Text style={[styles.detailLabel, { color: colors.textMuted }]}>Advance & Security Deposit</Text>
+                  <Text style={[styles.detailValue, { color: colors.textPrimary }]}>
+                    Advance: ₹{(tenantDoc.advancePaidAmount ?? 0).toLocaleString('en-IN')} • Deposit: ₹{(tenantDoc.securityDepositPaidAmount ?? 0).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
 
             {tenantDoc?.monthlyRent ? (
               <View style={styles.detailRow}>

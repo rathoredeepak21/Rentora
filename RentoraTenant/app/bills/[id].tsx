@@ -67,8 +67,12 @@ export default function BillDetailsScreen() {
           return;
         }
 
-        // Security check: tenant must match
-        if (userProfile && billData.tenantId !== userProfile.tenantId) {
+        // Security check: tenant must match (tenantId or authenticated tenantAuthUid)
+        if (
+          userProfile &&
+          billData.tenantId !== userProfile.tenantId &&
+          billData.tenantAuthUid !== userProfile.uid
+        ) {
           if (isMounted) setErrorMsg('You are not authorized to view this bill.');
           return;
         }

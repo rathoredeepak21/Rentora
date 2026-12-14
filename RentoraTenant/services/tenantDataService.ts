@@ -11,7 +11,7 @@ import {
   limit,
   Unsubscribe 
 } from 'firebase/firestore';
-import { db } from '../firebase/config';
+import { db, auth } from '../firebase/config';
 import { 
   Bill, 
   Property, 
@@ -23,7 +23,56 @@ import {
   TenantDocument 
 } from '../types';
 import { calculateBillAllocation, decorateTenantBills } from '../utils/billingAllocation';
+import {
+  mapPgBillToBill,
+  mapPgPaymentToPaymentSubmission,
+  mapPgTenantToProperty,
+  mapPgTenantToTenantDetails,
+  mapPgTenantToUnit,
+  mergeBillsSorted,
+  mergePaymentsSorted,
+} from '../utils/pgTenantAdapter';
 import { notificationService } from './notificationService';
+
+async function fetchPgTenantDocForCurrentUser(
+  tenantId?: string,
+  pgId?: string,
+  roomId?: string
+): Promise<{ id: string; data: Record<string, any> } | null> {
+  if (tenantId) {
+    try {
+      const directSnap = await getDoc(doc(db, 'pg_tenants', tenantId));
+      if (directSnap.exists()) {
+        return { id: directSnap.id, data: directSnap.data() as Record<string, any> };
+      }
+    } catch {
+      // Fallback to tenantAuthUid query below
+    }
+  }
+
+  const uid = auth.currentUser?.uid;
+  if (!uid) return null;
+
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'pg_tenants'), where('tenantAuthUid', '==', uid), limit(10))
+    );
+    if (snap.empty) return null;
+
+    const docs = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, any> }));
+    const match =
+      (tenantId && docs.find((d) => d.id === tenantId)) ||
+      (pgId && docs.find((d) => d.data.pgId === pgId && (d.data.status || 'active') === 'active')) ||
+      (roomId && docs.find((d) => d.data.roomId === roomId && (d.data.status || 'active') === 'active')) ||
+      docs.find((d) => (d.data.status || 'active') === 'active') ||
+      docs[0];
+
+    return match || null;
+  } catch (err) {
+    console.warn('PG tenant lookup failed:', err);
+    return null;
+  }
+}
 
 export const tenantDataService = {
   /**
@@ -34,74 +83,122 @@ export const tenantDataService = {
     onUpdate: (bills: Bill[]) => void,
     onError?: (error: any) => void
   ): Unsubscribe {
-    if (!tenantId) {
+    const uid = auth.currentUser?.uid || null;
+    if (!tenantId && !uid) {
       onUpdate([]);
       return () => {};
     }
 
     let latestBills: Bill[] = [];
     let latestPayments: PaymentSubmission[] = [];
-    let hasBillsSnapshot = false;
+    let latestPgBills: Bill[] = [];
+    let hasBillsSnapshot = !tenantId;
+    let hasPgBillsSnapshot = !uid;
+    let propBillsErrored = false;
 
     const emitDecorated = () => {
-      if (!hasBillsSnapshot) return;
-      const decorated = decorateTenantBills(latestBills, latestPayments);
-      onUpdate(decorated);
+      if (!hasBillsSnapshot && !hasPgBillsSnapshot) return;
+      const decorated = tenantId ? decorateTenantBills(latestBills, latestPayments) : [];
+      onUpdate(mergeBillsSorted(decorated, latestPgBills));
     };
 
-    const billsQuery = query(
-      collection(db, 'bills'),
-      where('tenantId', '==', tenantId),
-      limit(50)
-    );
+    let unsubBills: Unsubscribe = () => {};
+    let unsubPayments: Unsubscribe = () => {};
+    let unsubPgBills: Unsubscribe = () => {};
 
-    const paymentsQuery = query(
-      collection(db, 'payments'),
-      where('tenantId', '==', tenantId),
-      limit(50)
-    );
+    if (tenantId) {
+      const billsQuery = query(
+        collection(db, 'bills'),
+        where('tenantId', '==', tenantId),
+        limit(50)
+      );
 
-    const unsubBills = onSnapshot(
-      billsQuery,
-      (snapshot) => {
-        const raw: Bill[] = [];
-        snapshot.forEach((docSnap) => {
-          raw.push({
-            id: docSnap.id,
-            ...(docSnap.data() as Omit<Bill, 'id'>),
+      const paymentsQuery = query(
+        collection(db, 'payments'),
+        where('tenantId', '==', tenantId),
+        limit(50)
+      );
+
+      unsubBills = onSnapshot(
+        billsQuery,
+        (snapshot) => {
+          const raw: Bill[] = [];
+          snapshot.forEach((docSnap) => {
+            raw.push({
+              id: docSnap.id,
+              ...(docSnap.data() as Omit<Bill, 'id'>),
+            });
           });
-        });
-        latestBills = raw;
-        hasBillsSnapshot = true;
-        emitDecorated();
-      },
-      (error) => {
-        console.error('Error fetching tenant bills:', error);
-        if (onError) onError(error);
-      }
-    );
+          latestBills = raw;
+          hasBillsSnapshot = true;
+          emitDecorated();
+        },
+        (error) => {
+          console.error('Error fetching tenant bills:', error);
+          propBillsErrored = true;
+          hasBillsSnapshot = true;
+          if (!uid && onError) {
+            onError(error);
+          } else {
+            emitDecorated();
+          }
+        }
+      );
 
-    const unsubPayments = onSnapshot(
-      paymentsQuery,
-      (snapshot) => {
-        const list: PaymentSubmission[] = [];
-        snapshot.forEach((docSnap) => {
-          list.push({
-            id: docSnap.id,
-            ...(docSnap.data() as Omit<PaymentSubmission, 'id'>),
+      unsubPayments = onSnapshot(
+        paymentsQuery,
+        (snapshot) => {
+          const list: PaymentSubmission[] = [];
+          snapshot.forEach((docSnap) => {
+            list.push({
+              id: docSnap.id,
+              ...(docSnap.data() as Omit<PaymentSubmission, 'id'>),
+            });
           });
-        });
-        latestPayments = list;
-        emitDecorated();
-      },
-      (error) => {
-        console.warn('Error fetching payments for bills decoration:', error);
-      }
-    );
+          latestPayments = list;
+          emitDecorated();
+        },
+        (error) => {
+          console.warn('Error fetching payments for bills decoration:', error);
+        }
+      );
+    }
+
+    if (uid) {
+      const pgBillsQuery = query(
+        collection(db, 'pg_bills'),
+        where('tenantAuthUid', '==', uid),
+        limit(100)
+      );
+
+      unsubPgBills = onSnapshot(
+        pgBillsQuery,
+        (snapshot) => {
+          const allPg: Bill[] = [];
+          snapshot.forEach((docSnap) => {
+            allPg.push(mapPgBillToBill(docSnap.id, docSnap.data() as Record<string, any>));
+          });
+          const matchingTenant = tenantId ? allPg.filter((b) => b.tenantId === tenantId) : [];
+          latestPgBills = matchingTenant.length > 0 ? matchingTenant : allPg;
+          hasPgBillsSnapshot = true;
+          emitDecorated();
+        },
+        (error) => {
+          console.warn('Error fetching PG tenant bills:', error);
+          hasPgBillsSnapshot = true;
+          if (propBillsErrored && onError) {
+            onError(error);
+          } else {
+            emitDecorated();
+          }
+        }
+      );
+    }
 
     return () => {
       unsubBills();
       unsubPayments();
+      unsubPgBills();
     };
   },
 
@@ -113,42 +210,90 @@ export const tenantDataService = {
     onUpdate: (payments: PaymentSubmission[]) => void,
     onError?: (error: any) => void
   ): Unsubscribe {
-    if (!tenantId) {
+    const uid = auth.currentUser?.uid || null;
+    if (!tenantId && !uid) {
       onUpdate([]);
       return () => {};
     }
 
-    const paymentsQuery = query(
-      collection(db, 'payments'),
-      where('tenantId', '==', tenantId),
-      limit(50)
-    );
+    let propPayments: PaymentSubmission[] = [];
+    let pgPayments: PaymentSubmission[] = [];
+    let propErrored = false;
 
-    return onSnapshot(
-      paymentsQuery,
-      (snapshot) => {
-        const list: PaymentSubmission[] = [];
-        snapshot.forEach((docSnap) => {
-          list.push({
-            id: docSnap.id,
-            ...(docSnap.data() as Omit<PaymentSubmission, 'id'>),
+    const emitMerged = () => {
+      onUpdate(mergePaymentsSorted(propPayments, pgPayments));
+    };
+
+    let unsubProp: Unsubscribe = () => {};
+    let unsubPg: Unsubscribe = () => {};
+
+    if (tenantId) {
+      const paymentsQuery = query(
+        collection(db, 'payments'),
+        where('tenantId', '==', tenantId),
+        limit(50)
+      );
+
+      unsubProp = onSnapshot(
+        paymentsQuery,
+        (snapshot) => {
+          const list: PaymentSubmission[] = [];
+          snapshot.forEach((docSnap) => {
+            list.push({
+              id: docSnap.id,
+              ...(docSnap.data() as Omit<PaymentSubmission, 'id'>),
+            });
           });
-        });
+          propPayments = list;
+          emitMerged();
+        },
+        (error) => {
+          console.error('Error fetching tenant payments:', error);
+          propErrored = true;
+          if (!uid && onError) {
+            onError(error);
+          } else {
+            emitMerged();
+          }
+        }
+      );
+    }
 
-        // Sort newest first by submittedAt or createdAt
-        list.sort((a, b) => {
-          const timeA = a.submittedAt || a.createdAt || '';
-          const timeB = b.submittedAt || b.createdAt || '';
-          return timeB.localeCompare(timeA);
-        });
+    if (uid) {
+      const pgPaymentsQuery = query(
+        collection(db, 'pg_payments'),
+        where('tenantAuthUid', '==', uid),
+        limit(100)
+      );
 
-        onUpdate(list);
-      },
-      (error) => {
-        console.error('Error fetching tenant payments:', error);
-        if (onError) onError(error);
-      }
-    );
+      unsubPg = onSnapshot(
+        pgPaymentsQuery,
+        (snapshot) => {
+          const allPg: PaymentSubmission[] = [];
+          snapshot.forEach((docSnap) => {
+            allPg.push(
+              mapPgPaymentToPaymentSubmission(docSnap.id, docSnap.data() as Record<string, any>)
+            );
+          });
+          const matchingTenant = tenantId ? allPg.filter((p) => p.tenantId === tenantId) : [];
+          pgPayments = matchingTenant.length > 0 ? matchingTenant : allPg;
+          emitMerged();
+        },
+        (error) => {
+          console.warn('Error fetching PG tenant payments:', error);
+          if (propErrored && onError) {
+            onError(error);
+          } else {
+            emitMerged();
+          }
+        }
+      );
+    }
+
+    return () => {
+      unsubProp();
+      unsubPg();
+    };
   },
 
   /**
@@ -266,6 +411,40 @@ export const tenantDataService = {
     if (!billId) {
       onUpdate([]);
       return () => {};
+    }
+
+    if (billId.startsWith('pgbill_')) {
+      const uid = auth.currentUser?.uid;
+      if (!uid) {
+        onUpdate([]);
+        return () => {};
+      }
+      const pgBillPaymentsQuery = query(
+        collection(db, 'pg_payments'),
+        where('tenantAuthUid', '==', uid),
+        limit(100)
+      );
+      return onSnapshot(
+        pgBillPaymentsQuery,
+        (snapshot) => {
+          const list: PaymentSubmission[] = [];
+          snapshot.forEach((docSnap) => {
+            const raw = docSnap.data() as Record<string, any>;
+            const matchesBill =
+              raw.pgBillId === billId ||
+              (Array.isArray(raw.allocations) &&
+                raw.allocations.some((a: any) => a && a.billId === billId));
+            if (matchesBill) {
+              list.push(mapPgPaymentToPaymentSubmission(docSnap.id, raw));
+            }
+          });
+          onUpdate(mergePaymentsSorted([], list));
+        },
+        (error) => {
+          console.error('Error fetching PG bill payments:', error);
+          if (onError) onError(error);
+        }
+      );
     }
 
     const billPaymentsQuery = query(
@@ -467,9 +646,18 @@ export const tenantDataService = {
       if (snap.exists()) {
         return { id: snap.id, ...(snap.data() as Omit<PaymentSubmission, 'id'>) };
       }
-      return null;
     } catch (error) {
       console.warn('Failed to fetch payment details:', error);
+    }
+
+    try {
+      const pgSnap = await getDoc(doc(db, 'pg_payments', paymentId));
+      if (pgSnap.exists()) {
+        return mapPgPaymentToPaymentSubmission(pgSnap.id, pgSnap.data() as Record<string, any>);
+      }
+      return null;
+    } catch (error) {
+      console.warn('Failed to fetch PG payment details:', error);
       return null;
     }
   },
@@ -480,51 +668,59 @@ export const tenantDataService = {
   async fetchBillDetails(billId: string): Promise<Bill | null> {
     if (!billId) return null;
     try {
-      const snap = await getDoc(doc(db, 'bills', billId));
-      if (!snap.exists()) return null;
+      if (!billId.startsWith('pgbill_')) {
+        const snap = await getDoc(doc(db, 'bills', billId));
+        if (snap.exists()) {
+          const rawBill = { id: snap.id, ...(snap.data() as Omit<Bill, 'id'>) };
 
-      const rawBill = { id: snap.id, ...(snap.data() as Omit<Bill, 'id'>) };
+          if (rawBill.tenantId) {
+            try {
+              const [billsSnap, paySnap] = await Promise.all([
+                getDocs(query(collection(db, 'bills'), where('tenantId', '==', rawBill.tenantId), limit(50))),
+                getDocs(query(collection(db, 'payments'), where('tenantId', '==', rawBill.tenantId), limit(50))),
+              ]);
 
-      if (rawBill.tenantId) {
-        try {
-          const [billsSnap, paySnap] = await Promise.all([
-            getDocs(query(collection(db, 'bills'), where('tenantId', '==', rawBill.tenantId), limit(50))),
-            getDocs(query(collection(db, 'payments'), where('tenantId', '==', rawBill.tenantId), limit(50))),
-          ]);
+              const allTenantBills: Bill[] = [];
+              billsSnap.forEach((d) => {
+                allTenantBills.push({ id: d.id, ...(d.data() as Omit<Bill, 'id'>) });
+              });
 
-          const allTenantBills: Bill[] = [];
-          billsSnap.forEach((d) => {
-            allTenantBills.push({ id: d.id, ...(d.data() as Omit<Bill, 'id'>) });
-          });
+              const allTenantPayments: PaymentSubmission[] = [];
+              paySnap.forEach((d) => {
+                allTenantPayments.push({ id: d.id, ...(d.data() as Omit<PaymentSubmission, 'id'>) });
+              });
 
-          const allTenantPayments: PaymentSubmission[] = [];
-          paySnap.forEach((d) => {
-            allTenantPayments.push({ id: d.id, ...(d.data() as Omit<PaymentSubmission, 'id'>) });
-          });
+              const decorated = decorateTenantBills(allTenantBills, allTenantPayments);
+              const match = decorated.find((b) => b.id === billId);
+              if (match) return match;
+            } catch (multiErr) {
+              console.warn('Could not decorate across all tenant bills, falling back to single bill allocation:', multiErr);
+            }
+          }
 
-          const decorated = decorateTenantBills(allTenantBills, allTenantPayments);
-          const match = decorated.find((b) => b.id === billId);
-          if (match) return match;
-        } catch (multiErr) {
-          console.warn('Could not decorate across all tenant bills, falling back to single bill allocation:', multiErr);
+          const allocation = calculateBillAllocation(rawBill);
+          return {
+            ...rawBill,
+            subtotal: allocation.subtotal,
+            previousDue: allocation.previousDue,
+            totalAmount: allocation.totalPayable,
+            paidAmount: allocation.totalApprovedPaid,
+            remainingAmount: allocation.totalOutstanding,
+            paymentStatus: allocation.paymentStatus,
+            previousDuePaid: allocation.previousDuePaid,
+            previousDueRemaining: allocation.previousDueRemaining,
+            currentBillPaid: allocation.currentBillPaid,
+            currentBillRemaining: allocation.currentBillRemaining,
+            monthWiseAccounting: allocation.monthWiseAccounting,
+          };
         }
       }
 
-      const allocation = calculateBillAllocation(rawBill);
-      return {
-        ...rawBill,
-        subtotal: allocation.subtotal,
-        previousDue: allocation.previousDue,
-        totalAmount: allocation.totalPayable,
-        paidAmount: allocation.totalApprovedPaid,
-        remainingAmount: allocation.totalOutstanding,
-        paymentStatus: allocation.paymentStatus,
-        previousDuePaid: allocation.previousDuePaid,
-        previousDueRemaining: allocation.previousDueRemaining,
-        currentBillPaid: allocation.currentBillPaid,
-        currentBillRemaining: allocation.currentBillRemaining,
-        monthWiseAccounting: allocation.monthWiseAccounting,
-      };
+      const pgSnap = await getDoc(doc(db, 'pg_bills', billId));
+      if (pgSnap.exists()) {
+        return mapPgBillToBill(pgSnap.id, pgSnap.data() as Record<string, any>);
+      }
+      return null;
     } catch (error) {
       console.warn('Failed to fetch bill details:', error);
       return null;
@@ -532,41 +728,51 @@ export const tenantDataService = {
   },
 
   /**
-   * Fetches tenant document details
+   * Fetches tenant document details (supports both Property tenants and PG tenants)
    */
   async fetchTenantDetails(tenantId: string): Promise<TenantDetails | null> {
-    if (!tenantId) return null;
-    try {
-      const snap = await getDoc(doc(db, 'tenants', tenantId));
-      if (snap.exists()) {
-        return { id: snap.id, ...(snap.data() as Omit<TenantDetails, 'id'>) };
+    if (tenantId) {
+      try {
+        const snap = await getDoc(doc(db, 'tenants', tenantId));
+        if (snap.exists()) {
+          return { id: snap.id, ...(snap.data() as Omit<TenantDetails, 'id'>) };
+        }
+      } catch (error) {
+        console.warn('Property tenant lookup skipped, checking PG tenant:', error);
       }
-      return null;
-    } catch (error) {
-      console.warn('Failed to fetch tenant details:', error);
-      return null;
     }
+
+    const pgMatch = await fetchPgTenantDocForCurrentUser(tenantId);
+    if (pgMatch) {
+      return mapPgTenantToTenantDetails(pgMatch.id, pgMatch.data);
+    }
+    return null;
   },
 
   /**
-   * Fetches property document details
+   * Fetches property document details (falls back to PG tenant metadata when pgId is used)
    */
   async fetchPropertyDetails(propertyId: string): Promise<Property | null> {
-    if (!propertyId) return null;
-    try {
-      const snap = await getDoc(doc(db, 'properties', propertyId));
-      if (snap.exists()) {
-        return { id: snap.id, ...(snap.data() as Omit<Property, 'id'>) };
+    if (propertyId) {
+      try {
+        const snap = await getDoc(doc(db, 'properties', propertyId));
+        if (snap.exists()) {
+          return { id: snap.id, ...(snap.data() as Omit<Property, 'id'>) };
+        }
+      } catch (error) {
+        console.warn('Property lookup skipped, checking PG tenant metadata:', error);
       }
-      return null;
-    } catch (error) {
-      console.warn('Failed to fetch property details:', error);
-      return null;
     }
+
+    const pgMatch = await fetchPgTenantDocForCurrentUser(undefined, propertyId);
+    if (pgMatch) {
+      return mapPgTenantToProperty(pgMatch.data, propertyId);
+    }
+    return null;
   },
 
   /**
-   * Subscribes to real-time property details
+   * Subscribes to real-time property details (with PG fallback)
    */
   subscribePropertyDetails(
     propertyId: string,
@@ -581,35 +787,46 @@ export const tenantDataService = {
     const propDocRef = doc(db, 'properties', propertyId);
     return onSnapshot(
       propDocRef,
-      (snap) => {
+      async (snap) => {
         if (snap.exists()) {
           onUpdate({ id: snap.id, ...(snap.data() as Omit<Property, 'id'>) });
         } else {
-          onUpdate(null);
+          const pgMatch = await fetchPgTenantDocForCurrentUser(undefined, propertyId);
+          onUpdate(pgMatch ? mapPgTenantToProperty(pgMatch.data, propertyId) : null);
         }
       },
-      (error) => {
-        console.error('Error listening to property details:', error);
-        if (onError) onError(error);
+      async (error) => {
+        const pgMatch = await fetchPgTenantDocForCurrentUser(undefined, propertyId);
+        if (pgMatch) {
+          onUpdate(mapPgTenantToProperty(pgMatch.data, propertyId));
+        } else {
+          console.error('Error listening to property details:', error);
+          if (onError) onError(error);
+        }
       }
     );
   },
 
   /**
-   * Fetches unit document details
+   * Fetches unit document details (falls back to PG Room & Bed metadata)
    */
   async fetchUnitDetails(unitId: string): Promise<Unit | null> {
-    if (!unitId) return null;
-    try {
-      const snap = await getDoc(doc(db, 'units', unitId));
-      if (snap.exists()) {
-        return { id: snap.id, ...(snap.data() as Omit<Unit, 'id'>) };
+    if (unitId) {
+      try {
+        const snap = await getDoc(doc(db, 'units', unitId));
+        if (snap.exists()) {
+          return { id: snap.id, ...(snap.data() as Omit<Unit, 'id'>) };
+        }
+      } catch (error) {
+        console.warn('Unit lookup skipped, checking PG tenant metadata:', error);
       }
-      return null;
-    } catch (error) {
-      console.warn('Failed to fetch unit details:', error);
-      return null;
     }
+
+    const pgMatch = await fetchPgTenantDocForCurrentUser(undefined, undefined, unitId);
+    if (pgMatch) {
+      return mapPgTenantToUnit(pgMatch.data);
+    }
+    return null;
   },
 
   /**

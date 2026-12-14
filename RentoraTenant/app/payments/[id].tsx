@@ -42,8 +42,12 @@ export default function PaymentDetailsScreen() {
           return;
         }
 
-        // Security check: tenant matching
-        if (userProfile && payData.tenantId !== userProfile.tenantId) {
+        // Security check: tenant matching (tenantId or authenticated tenantAuthUid)
+        if (
+          userProfile &&
+          payData.tenantId !== userProfile.tenantId &&
+          payData.tenantAuthUid !== userProfile.uid
+        ) {
           if (isMounted) setErrorMsg('You are not authorized to view this payment record.');
           return;
         }

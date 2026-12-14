@@ -155,9 +155,9 @@ service cloud.firestore {
     function belongsToOwnerPgRoom(pgId, roomId) {
       return belongsToOwnerPg(pgId) &&
         roomId != null &&
-        exists(/databases/$(database)/documents/pg_rooms/$(roomId)) &&
-        get(/databases/$(database)/documents/pg_rooms/$(roomId)).data.ownerId == request.auth.uid &&
-        get(/databases/$(database)/documents/pg_rooms/$(roomId)).data.pgId == pgId;
+        existsAfter(/databases/$(database)/documents/pg_rooms/$(roomId)) &&
+        getAfter(/databases/$(database)/documents/pg_rooms/$(roomId)).data.ownerId == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/pg_rooms/$(roomId)).data.pgId == pgId;
     }
 
     function belongsToOwnerPgTenant(pgId, pgTenantId) {
@@ -170,7 +170,8 @@ service cloud.firestore {
 
     // PG Properties Collection
     match /pg_properties/{pgId} {
-      allow read: if isOwner(resource.data);
+      allow get: if isAuthenticated() && (resource == null || isOwner(resource.data));
+      allow list: if isOwner(resource.data);
       allow create: if isCreatingOwnDoc();
       allow update: if isOwner(resource.data) && request.auth.uid == request.resource.data.ownerId;
       allow delete: if isOwner(resource.data);
@@ -178,7 +179,8 @@ service cloud.firestore {
 
     // PG Rooms Collection (Every room belongs to an owner-verified PG)
     match /pg_rooms/{roomId} {
-      allow read: if isOwner(resource.data);
+      allow get: if isAuthenticated() && (resource == null || isOwner(resource.data));
+      allow list: if isOwner(resource.data);
       allow create: if isCreatingOwnDoc() && belongsToOwnerPg(request.resource.data.pgId);
       allow update: if isOwner(resource.data) &&
         request.auth.uid == request.resource.data.ownerId &&
@@ -188,7 +190,8 @@ service cloud.firestore {
 
     // PG Beds Collection (Every bed belongs to an owner-verified PG & Room)
     match /pg_beds/{bedId} {
-      allow read: if isOwner(resource.data);
+      allow get: if isAuthenticated() && (resource == null || isOwner(resource.data));
+      allow list: if isOwner(resource.data);
       allow create: if isCreatingOwnDoc() && belongsToOwnerPgRoom(request.resource.data.pgId, request.resource.data.roomId);
       allow update: if isOwner(resource.data) &&
         request.auth.uid == request.resource.data.ownerId &&
@@ -202,7 +205,12 @@ service cloud.firestore {
 
     // PG Tenants Collection (Every PG tenant belongs to an owner-verified PG)
     match /pg_tenants/{pgTenantId} {
-      allow read: if isOwner(resource.data) ||
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        isOwner(resource.data) ||
+        (resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid)
+      );
+      allow list: if isOwner(resource.data) ||
         (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
       allow create: if isCreatingOwnDoc() && belongsToOwnerPg(request.resource.data.pgId);
       allow update: if isOwner(resource.data) &&
@@ -249,7 +257,12 @@ service cloud.firestore {
 
     // PG Transfers Collection (Immutable Append-Only Bed Transfer History)
     match /pg_transfers/{transferId} {
-      allow read: if isOwner(resource.data) ||
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        isOwner(resource.data) ||
+        (resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid)
+      );
+      allow list: if isOwner(resource.data) ||
         (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
       allow create: if isCreatingOwnDoc() &&
         belongsToOwnerPg(request.resource.data.fromPgId) &&
@@ -260,7 +273,12 @@ service cloud.firestore {
 
     // PG Advance Credits Collection (Single-Use Atomic Bill Credit Settlement)
     match /pg_advance_credits/{creditId} {
-      allow read: if isOwner(resource.data) ||
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        isOwner(resource.data) ||
+        (resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid)
+      );
+      allow list: if isOwner(resource.data) ||
         (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
       allow create: if isCreatingOwnDoc() &&
         belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId) &&
@@ -277,7 +295,12 @@ service cloud.firestore {
 
     // PG Transfer Adjustments Collection (Immutable Pro-Rata Transfer Adjustments)
     match /pg_transfer_adjustments/{adjId} {
-      allow read: if isOwner(resource.data) ||
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        isOwner(resource.data) ||
+        (resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid)
+      );
+      allow list: if isOwner(resource.data) ||
         (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
       allow create: if isCreatingOwnDoc() &&
         belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId) &&
@@ -293,7 +316,12 @@ service cloud.firestore {
 
     // PG Financial Ledger Collection (Immutable Append-Only Transfer & Settlement Audit Trail)
     match /pg_financial_ledger/{entryId} {
-      allow read: if isOwner(resource.data) ||
+      allow get: if isAuthenticated() && (
+        resource == null ||
+        isOwner(resource.data) ||
+        (resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid)
+      );
+      allow list: if isOwner(resource.data) ||
         (isAuthenticated() && resource.data.tenantAuthUid != null && resource.data.tenantAuthUid == request.auth.uid);
       allow create: if isCreatingOwnDoc() &&
         belongsToOwnerPgTenant(request.resource.data.pgId, request.resource.data.pgTenantId) &&

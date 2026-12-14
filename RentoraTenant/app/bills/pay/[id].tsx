@@ -66,8 +66,12 @@ export default function PayBillScreen() {
           return;
         }
 
-        // Security check: tenant identity match
-        if (userProfile && billData.tenantId !== userProfile.tenantId) {
+        // Security check: tenant identity match (tenantId or authenticated tenantAuthUid)
+        if (
+          userProfile &&
+          billData.tenantId !== userProfile.tenantId &&
+          billData.tenantAuthUid !== userProfile.uid
+        ) {
           if (isMounted) setErrorMessage('You are not authorized to access this bill.');
           return;
         }

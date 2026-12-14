@@ -13,7 +13,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { tenantDataService } from '../../services/tenantDataService';
 import { notificationService } from '../../services/notificationService';
-import { Bill, Property, Unit, PaymentStatus, PaymentSubmission, TenantNotification } from '../../types';
+import { Bill, Property, Unit, PaymentStatus, PaymentSubmission, TenantNotification, TenantDetails } from '../../types';
 import { COLORS, RADIUS, SHADOWS, SPACING } from '../../constants/theme';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
@@ -31,6 +31,7 @@ export default function TenantDashboardScreen() {
   const [payments, setPayments] = useState<PaymentSubmission[]>([]);
   const [property, setProperty] = useState<Property | null>(null);
   const [unit, setUnit] = useState<Unit | null>(null);
+  const [tenantDoc, setTenantDoc] = useState<TenantDetails | null>(null);
   const [notifications, setNotifications] = useState<TenantNotification[]>([]);
   const [isLoadingData, setIsLoadingData] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -44,16 +45,22 @@ export default function TenantDashboardScreen() {
 
     let isMounted = true;
 
-    // 1. Fetch Property & Unit details
+    // 1. Fetch Tenant, Property & Unit details
     const loadHousingDetails = async () => {
       try {
-        if (userProfile.propertyId) {
-          const prop = await tenantDataService.fetchPropertyDetails(userProfile.propertyId);
-          if (isMounted) setProperty(prop);
-        }
-        if (userProfile.unitId) {
-          const u = await tenantDataService.fetchUnitDetails(userProfile.unitId);
-          if (isMounted) setUnit(u);
+        const [tDoc, prop, u] = await Promise.all([
+          tenantDataService.fetchTenantDetails(userProfile.tenantId),
+          userProfile.propertyId
+            ? tenantDataService.fetchPropertyDetails(userProfile.propertyId)
+            : Promise.resolve(null),
+          userProfile.unitId
+            ? tenantDataService.fetchUnitDetails(userProfile.unitId)
+            : Promise.resolve(null),
+        ]);
+        if (isMounted) {
+          setTenantDoc(tDoc);
+          if (prop) setProperty(prop);
+          if (u) setUnit(u);
         }
       } catch (e) {
         console.log('Error fetching housing details:', e);
@@ -327,7 +334,9 @@ export default function TenantDashboardScreen() {
               <View style={styles.housingInfoRow}>
                 <MaterialCommunityIcons name="home-city-outline" size={13} color={colors.textSecondary} />
                 <Text style={[styles.housingText, { color: colors.textSecondary }]} numberOfLines={1}>
-                  {property?.name || 'Property'} • Room {unit?.unitNumber || 'Unit'}
+                  {tenantDoc?.isPgTenant
+                    ? `${tenantDoc.pgName || property?.name || 'PG Property'} • Room ${tenantDoc.roomNumber || '—'}${tenantDoc.bedNumber ? `, Bed ${tenantDoc.bedNumber}` : ''}`
+                    : `${property?.name || 'Property'} • Room ${unit?.unitNumber || 'Unit'}`}
                 </Text>
               </View>
             </View>
@@ -618,6 +627,78 @@ export default function TenantDashboardScreen() {
             <Text style={styles.quickSub}>Housing Info</Text>
           </TouchableOpacity>
         </View>
+
+        {/* PG STAY & PLAN OVERVIEW CARD */}
+        {!isLoadingData && tenantDoc?.isPgTenant ? (
+          <View
+            style={[
+              styles.countdownCard,
+              { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
+            ]}
+          >
+            <View style={styles.countdownHeaderRow}>
+              <Text style={[styles.countdownTitle, { color: colors.primary }]}>
+                PG STAY & PLAN OVERVIEW
+              </Text>
+              <View style={[styles.countdownBadge, { backgroundColor: tenantDoc.status === 'active' ? colors.successBg : colors.cardSubtle }]}>
+                <Text
+                  style={[
+                    styles.countdownBadgeText,
+                    { color: tenantDoc.status === 'active' ? colors.success : colors.textSecondary },
+                  ]}
+                >
+                  {tenantDoc.status === 'active' ? 'ACTIVE STAY' : 'VACATED'}
+                </Text>
+              </View>
+            </View>
+
+            <Text style={[styles.countdownHeadline, { color: colors.textPrimary, marginTop: 4 }]}>
+              {tenantDoc.pgName || property?.name || 'PG Property'} • Room {tenantDoc.roomNumber || '—'}
+              {tenantDoc.bedNumber ? ` • Bed ${tenantDoc.bedNumber}` : ''}
+            </Text>
+
+            <Text style={[styles.countdownSubtext, { color: colors.textSecondary, marginBottom: 8 }]}>
+              {[
+                tenantDoc.floor || null,
+                tenantDoc.sharingType || null,
+                tenantDoc.foodPreference || null,
+              ]
+                .filter(Boolean)
+                .join(' • ')}
+            </Text>
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 4 }}>
+              <View style={{ minWidth: '45%' }}>
+                <Text style={[styles.countdownSubtext, { color: colors.textMuted }]}>Monthly Rent</Text>
+                <Text style={[styles.countdownHeadline, { color: colors.textPrimary }]}>
+                  ₹{(tenantDoc.applicableMonthlyRent ?? tenantDoc.monthlyRent ?? 0).toLocaleString('en-IN')}/mo
+                </Text>
+              </View>
+              <View style={{ minWidth: '45%' }}>
+                <Text style={[styles.countdownSubtext, { color: colors.textMuted }]}>Electricity Plan</Text>
+                <Text style={[styles.countdownHeadline, { color: colors.textPrimary }]}>
+                  {tenantDoc.electricityBillType === 'fixed' && tenantDoc.electricityFixedAmount !== undefined
+                    ? `Fixed ₹${tenantDoc.electricityFixedAmount}/mo`
+                    : tenantDoc.electricityBillType === 'perUnit' && tenantDoc.electricityRatePerUnit !== undefined
+                    ? `Meter ₹${tenantDoc.electricityRatePerUnit}/unit`
+                    : tenantDoc.electricityPlan || 'Included / Standard'}
+                </Text>
+              </View>
+              <View style={{ minWidth: '45%' }}>
+                <Text style={[styles.countdownSubtext, { color: colors.textMuted }]}>Advance Rent</Text>
+                <Text style={[styles.countdownSubtext, { color: colors.textPrimary, fontWeight: '700' }]}>
+                  Paid ₹{(tenantDoc.advancePaidAmount ?? 0).toLocaleString('en-IN')} / ₹{(tenantDoc.advanceDueAmount ?? 0).toLocaleString('en-IN')}
+                </Text>
+              </View>
+              <View style={{ minWidth: '45%' }}>
+                <Text style={[styles.countdownSubtext, { color: colors.textMuted }]}>Security Deposit</Text>
+                <Text style={[styles.countdownSubtext, { color: colors.textPrimary, fontWeight: '700' }]}>
+                  Paid ₹{(tenantDoc.securityDepositPaidAmount ?? 0).toLocaleString('en-IN')} / ₹{(tenantDoc.securityDepositAmount ?? 0).toLocaleString('en-IN')}
+                </Text>
+              </View>
+            </View>
+          </View>
+        ) : null}
 
         {/* LATEST PAYMENT ACTIVITY CARD */}
         {latestPayment ? (
