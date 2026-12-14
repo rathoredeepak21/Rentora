@@ -145,23 +145,30 @@ async function registerTenant(svc, pg, room, bedIndex, overrides = {}) {
     const novBill = await svc.generatePgBillForTenant({ pgId: pg.id, pgTenantId: reg.tenant.id, billingMonth: '2026-11' });
     await svc.recordPgBillPayment({ pgBillId: novBill.id, amount: 4000, paymentDate: '2026-11-05', paymentMethod: 'Cash' });
 
-    // Checkout on 15 Dec 2026 -> Dec prorated rent = ₹2,903; Prev due = ₹2,000 -> Gross dues = ₹4,903
-    // Standing advance = ₹6,000 -> covers ₹4,903, leaving ₹1,097 unused advance + ₹10,000 untouched deposit = ₹11,097 refund!
-    const preview = svc.previewPgTenantVacateSettlement({ pgTenantId: reg.tenant.id, vacatingDate: '2026-12-15' });
-    assert.equal(preview.previousBillsDue, 2000);
-    assert.equal(preview.currentMonthRentDue, 2903);
-    assert.equal(preview.totalGrossDues, 4903);
-    assert.equal(preview.advanceAndCreditsAppliedToDues, 4903);
-    assert.equal(preview.depositAdjustedToDues, 0);
-    assert.equal(preview.refundableAdvanceBalance, 1097);
-    assert.equal(preview.refundableDepositBalance, 10000);
-    assert.equal(preview.totalRefundableToTenant, 11097);
+    // Default (Toggle OFF): Advance Rent (₹6,000) is NON-REFUNDABLE and NOT auto-used for old bills.
+    // Security Deposit (₹10,000) adjusts ₹2,000 unpaid Nov bill -> Net Deposit Refund = ₹8,000!
+    const previewOff = svc.previewPgTenantVacateSettlement({ pgTenantId: reg.tenant.id, vacatingDate: '2026-12-15' });
+    assert.equal(previewOff.previousBillsDue, 2000);
+    assert.equal(previewOff.currentMonthRentDue, 0); // covered by prepaid advance for Dec
+    assert.equal(previewOff.totalGrossDues, 2000);
+    assert.equal(previewOff.advanceAndCreditsAppliedToDues, 0);
+    assert.equal(previewOff.depositAdjustedToDues, 2000);
+    assert.equal(previewOff.refundableAdvanceBalance, 0);
+    assert.equal(previewOff.refundableDepositBalance, 8000);
+    assert.equal(previewOff.totalRefundableToTenant, 8000);
+
+    // Optional Toggle ON: also refunds unused Dec prepaid rent for remaining 16 days (round(6000*16/31) = ₹3,097)
+    const previewOn = svc.previewPgTenantVacateSettlement({ pgTenantId: reg.tenant.id, vacatingDate: '2026-12-15', refundUnusedAdvanceRent: true });
+    assert.equal(previewOn.eligibleRemainingDays, 16);
+    assert.equal(previewOn.refundableAdvanceBalance, Math.round((6000 * 16) / 31)); // ₹3,097
+    assert.equal(previewOn.refundableDepositBalance, 8000);
+    assert.equal(previewOn.totalRefundableToTenant, 8000 + Math.round((6000 * 16) / 31));
 
     // UPI refund without UTR rejected
     await assert.rejects(
       () => svc.executePgTenantVacate({
         pgTenantId: reg.tenant.id, vacatingDate: '2026-12-15', reason: 'Job change',
-        settlementAction: 'refund', paymentMethod: 'UPI', transactionReference: ''
+        refundUnusedAdvanceRent: true, settlementAction: 'refund', paymentMethod: 'UPI', transactionReference: ''
       }),
       /UTR|Transaction ID/i
     );
@@ -170,18 +177,22 @@ async function registerTenant(svc, pg, room, bedIndex, overrides = {}) {
       pgTenantId: reg.tenant.id,
       vacatingDate: '2026-12-15',
       reason: 'Relocated to Bengaluru',
+      refundUnusedAdvanceRent: true,
       settlementAction: 'refund',
       paymentMethod: 'UPI',
       transactionReference: 'UTR-VAC-REF-101'
     });
-    assert.equal(exec.vacateRecord.refundedAdvanceAmount, 1097);
-    assert.equal(exec.vacateRecord.refundedDepositAmount, 10000);
+    assert.equal(exec.vacateRecord.refundedAdvanceAmount, 3097);
+    assert.equal(exec.vacateRecord.refundedDepositAmount, 8000);
     assert.equal(exec.vacateRecord.totalRefundedAmount, 11097);
     assert.equal(exec.bed.status, 'vacant');
     assert.equal(exec.bed.currentTenantId, null);
     assert.equal(exec.tenant.status, 'vacated');
-    // Historical Nov bill must remain untouched!
-    assert.equal(svc.state.pgBills.find(b => b.id === novBill.id).currentRent, 6000);
+    // Historical Nov bill must remain intact and marked paid via Security Deposit adjustment!
+    const novAfter = svc.getPgTenantBills(reg.tenant.id).find(b => b.id === novBill.id);
+    assert.equal(novAfter.currentRent, 6000);
+    assert.equal(novAfter.remainingAmount, 0);
+    assert.equal(novAfter.paymentStatus, 'paid');
     // Rentora App account UID preserved!
     assert.ok(exec.tenant.tenantAuthUid);
 
@@ -201,7 +212,7 @@ async function registerTenant(svc, pg, room, bedIndex, overrides = {}) {
     assert.equal(newReg.tenant.bedId, exec.bed.id);
     assert.equal(svc.state.pgBeds.find(b => b.id === exec.bed.id).currentTenantId, newReg.tenant.id);
     assert.equal(svc.state.pgTenants.find(t => t.id === reg.tenant.id).status, 'vacated');
-    console.log('PASS [VAC-4..7,13,14]: Outstanding dues, unused advance, separate deposit refund, duplicate guard & bed reallocation verified.');
+    console.log('PASS [VAC-4..7,13,14]: Default non-refundable advance, optional advance refund, deposit adjustment, bill reconciliation, duplicate guard & reallocation verified.');
   }
 
   // 8 & 9 & 10: Meter-Based Electricity + Security Deposit Explicit Adjustment + Collect Settlement
@@ -336,6 +347,110 @@ async function registerTenant(svc, pg, room, bedIndex, overrides = {}) {
     assert.ok(landlordRules.includes('resource == null ||'));
     assert.ok(landlordRules.includes("request.resource.data.status in ['applied', 'settled']"));
     console.log('PASS [VAC-15]: Cross-owner checkout blocked and pg_vacates/pg_transfer_adjustments Firestore rules parity verified.');
+  }
+
+  // 16 & 17: All 6 Optional Advance Rent Refund Scenarios + Bill Reconciliation + 28/29/30/31-day Months
+  {
+    const { svc } = loadPgService();
+
+    // Scenarios 1 & 2: Deposit ₹6,500, Monthly Rent ₹6,500 (prepaid), 31-day Dec, vacate on 9 Dec (22 unused days), Dues ₹2,500 (electricity/water)
+    const { pg: pgS1, room: rS1 } = await setupPgAndRoom(svc, { pgName: 'Scenario PG 1', roomNumber: '101', rent: 6500 });
+    const regS1 = await registerTenant(svc, pgS1, rS1, 0, {
+      mobile: '9876501111', moveInDate: '2026-10-01', rent: 6500,
+      advanceDueAmount: 6500, advancePaidAmount: 6500, securityDepositAmount: 6500, securityDepositPaidAmount: 6500
+    });
+
+    // Scenario 1 (Default OFF): Deposit ₹6,500 - Dues ₹2,500 = ₹4,000; Advance Refund = ₹0; Final Refund = ₹4,000
+    const s1 = svc.previewPgTenantVacateSettlement({
+      pgTenantId: regS1.tenant.id, vacatingDate: '2026-12-09', otherCharges: 2500
+    });
+    assert.equal(s1.refundUnusedAdvanceRent, false);
+    assert.equal(s1.refundableAdvanceBalance, 0);
+    assert.equal(s1.depositAdjustedToDues, 2500);
+    assert.equal(s1.refundableDepositBalance, 4000);
+    assert.equal(s1.totalRefundableToTenant, 4000);
+
+    // Scenario 2 (Toggle ON): Security Deposit Refund ₹4,000 + Unused Advance Rent Refund (6500/31 * 22 = ₹4,613) = ₹8,613
+    const s2 = svc.previewPgTenantVacateSettlement({
+      pgTenantId: regS1.tenant.id, vacatingDate: '2026-12-09', otherCharges: 2500, refundUnusedAdvanceRent: true
+    });
+    assert.equal(s2.eligibleRemainingDays, 22);
+    assert.equal(s2.refundableDepositBalance, 4000);
+    assert.equal(s2.refundableAdvanceBalance, Math.round((6500 * 22) / 31)); // ₹4,613
+    assert.equal(s2.totalRefundableToTenant, 4000 + Math.round((6500 * 22) / 31));
+
+    // Scenario 3 (No dues): Toggle OFF -> ₹6,500; Toggle ON -> ₹6,500 + ₹4,613
+    const s3Off = svc.previewPgTenantVacateSettlement({ pgTenantId: regS1.tenant.id, vacatingDate: '2026-12-09', refundUnusedAdvanceRent: false });
+    const s3On = svc.previewPgTenantVacateSettlement({ pgTenantId: regS1.tenant.id, vacatingDate: '2026-12-09', refundUnusedAdvanceRent: true });
+    assert.equal(s3Off.totalRefundableToTenant, 6500);
+    assert.equal(s3On.totalRefundableToTenant, 6500 + Math.round((6500 * 22) / 31));
+
+    // Scenario 4 (Deposit insufficient: Deposit ₹6,500, Dues ₹8,000):
+    // Toggle OFF: Deposit Refund ₹0, Remaining Collectible ₹1,500
+    // Toggle ON: Optional Advance Refund (₹4,613) stays separate; Remaining Collectible STILL ₹1,500!
+    const s4Off = svc.previewPgTenantVacateSettlement({ pgTenantId: regS1.tenant.id, vacatingDate: '2026-12-09', otherCharges: 8000, refundUnusedAdvanceRent: false });
+    assert.equal(s4Off.refundableDepositBalance, 0);
+    assert.equal(s4Off.refundableAdvanceBalance, 0);
+    assert.equal(s4Off.netDueFromTenant, 1500);
+    const s4On = svc.previewPgTenantVacateSettlement({ pgTenantId: regS1.tenant.id, vacatingDate: '2026-12-09', otherCharges: 8000, refundUnusedAdvanceRent: true });
+    assert.equal(s4On.refundableDepositBalance, 0);
+    assert.equal(s4On.refundableAdvanceBalance, Math.round((6500 * 22) / 31));
+    assert.equal(s4On.netDueFromTenant, 1500, 'Optional advance refund must NOT silently settle remaining dues');
+
+    // Scenario 5 (Deposit adjustment disabled): Deposit untouched (₹6,500 refund), Dues ₹2,500 shown separately as collectible
+    const s5 = svc.previewPgTenantVacateSettlement({
+      pgTenantId: regS1.tenant.id, vacatingDate: '2026-12-09', otherCharges: 2500, adjustDepositAgainstDues: false
+    });
+    assert.equal(s5.depositAdjustedToDues, 0);
+    assert.equal(s5.refundableDepositBalance, 6500);
+    assert.equal(s5.netDueFromTenant, 2500);
+
+    // Scenario 6 (No eligible prepaid rent): Toggle ON still computes ₹0 Advance Rent Refund
+    const { pg: pgS6, room: rS6 } = await setupPgAndRoom(svc, { pgName: 'No Prepaid PG', roomNumber: '102', rent: 6500 });
+    const regS6 = await registerTenant(svc, pgS6, rS6, 0, {
+      mobile: '9876502222', moveInDate: '2026-10-01', rent: 6500,
+      advanceDueAmount: 6500, advancePaidAmount: 0, securityDepositAmount: 6500, securityDepositPaidAmount: 6500
+    });
+    const s6 = svc.previewPgTenantVacateSettlement({ pgTenantId: regS6.tenant.id, vacatingDate: '2026-12-09', refundUnusedAdvanceRent: true });
+    assert.equal(s6.refundableAdvanceBalance, 0);
+
+    // 28/29-day Feb & 30-day April unused advance refund precision check
+    const feb28 = svc.previewPgTenantVacateSettlement({ pgTenantId: regS1.tenant.id, vacatingDate: '2027-02-14', refundUnusedAdvanceRent: true });
+    assert.equal(feb28.totalDaysInMonth, 28);
+    assert.equal(feb28.eligibleRemainingDays, 14);
+    assert.equal(feb28.refundableAdvanceBalance, Math.round((6500 * 14) / 28)); // ₹3,250
+    const feb29 = svc.previewPgTenantVacateSettlement({ pgTenantId: regS1.tenant.id, vacatingDate: '2028-02-15', refundUnusedAdvanceRent: true });
+    assert.equal(feb29.totalDaysInMonth, 29);
+    assert.equal(feb29.eligibleRemainingDays, 14);
+    assert.equal(feb29.refundableAdvanceBalance, Math.round((6500 * 14) / 29)); // ₹3,138
+    const apr30 = svc.previewPgTenantVacateSettlement({ pgTenantId: regS1.tenant.id, vacatingDate: '2026-11-10', refundUnusedAdvanceRent: true });
+    assert.equal(apr30.totalDaysInMonth, 30);
+    assert.equal(apr30.eligibleRemainingDays, 20);
+    assert.equal(apr30.refundableAdvanceBalance, Math.round((6500 * 20) / 30)); // ₹4,333
+
+    // Bill reconciliation during Deposit Adjustment + Refund (₹2,000 old bill settled by ₹6,500 deposit -> ₹4,500 deposit refund, old bill marked Paid)
+    const novBillS1 = await svc.generatePgBillForTenant({ pgId: pgS1.id, pgTenantId: regS1.tenant.id, billingMonth: '2026-11' });
+    await svc.recordPgBillPayment({ pgBillId: novBillS1.id, amount: 4500, paymentDate: '2026-11-05', paymentMethod: 'Cash' }); // ₹2,000 unpaid remains
+    const execS1 = await svc.executePgTenantVacate({
+      pgTenantId: regS1.tenant.id, vacatingDate: '2026-12-09', reason: 'End of stay',
+      refundUnusedAdvanceRent: true, settlementAction: 'refund', paymentMethod: 'Cash', idempotencyKey: 'idem-sc-rec-1'
+    });
+    assert.equal(execS1.vacateRecord.refundedDepositAmount, 4500);
+    assert.equal(execS1.vacateRecord.refundedAdvanceAmount, 4613);
+    assert.equal(execS1.vacateRecord.totalRefundedAmount, 9113);
+    const novAfterS1 = svc.getPgTenantBills(regS1.tenant.id).find(b => b.id === novBillS1.id);
+    assert.equal(novAfterS1.remainingAmount, 0);
+    assert.equal(novAfterS1.paymentStatus, 'paid');
+    await assert.rejects(
+      () => svc.recordPgBillPayment({ pgBillId: novBillS1.id, amount: 500, paymentDate: '2026-12-10', paymentMethod: 'Cash' }),
+      /already fully paid/
+    );
+    // Separate ledger & payment transactions for deposit refund vs advance rent refund
+    assert.equal(execS1.payments.filter(p => p.paymentCategory === 'security_deposit_refund').length, 1);
+    assert.equal(execS1.payments.filter(p => p.paymentCategory === 'advance_rent_refund').length, 1);
+    assert.equal(execS1.ledgerEntries.filter(l => l.transactionType === 'security_deposit_adjustment').length, 1);
+
+    console.log('PASS [VAC-16..17]: All 6 Optional Advance Rent Refund scenarios, 28/29/30/31-day calculations, separate ledger/refund txns, and bill reconciliation verified.');
   }
 
   console.log('\nALL RENTORA PG BED VACATE / CHECKOUT TESTS PASSED!');

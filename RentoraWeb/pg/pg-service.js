@@ -5485,6 +5485,40 @@
     const pendingTransferAdjustmentCharge = ledger.pendingAdjustmentCharge;
     const securityDepositHeld = ledger.securityDepositHeld;
 
+    const vacatingDay = Math.max(1, Number(String(vacatingDate).slice(8, 10)) || 1);
+    const eligibleRemainingDays = Math.max(0, totalDaysInMonth - vacatingDay);
+    const applicableMonthlyRent = rentBreakdown.fullMonthApplicableRent;
+    const dailyRent = totalDaysInMonth > 0 ? Math.round((applicableMonthlyRent / totalDaysInMonth) * 100) / 100 : 0;
+
+    // Determine Current Outstanding Rent & Eligible Unused Prepaid Rent
+    // Rule: Prepaid room rent is normally non-refundable and NEVER auto-used to settle old bills.
+    currentMonthRentDue = 0;
+    let eligibleUnusedAdvanceRefund = 0;
+
+    if (existingVacatingMonthBill) {
+      currentMonthRentDue = Math.max(0, Number(existingVacatingMonthBill.currentBillRemaining) || 0);
+      const paidTowardCurrentMonth = Math.max(0, Number(existingVacatingMonthBill.currentBillPaid ?? existingVacatingMonthBill.paidAmount ?? 0) || 0);
+      if (paidTowardCurrentMonth > rentBreakdown.proratedCurrentMonthRent) {
+        const capByDays = Math.round((applicableMonthlyRent * eligibleRemainingDays) / totalDaysInMonth);
+        eligibleUnusedAdvanceRefund = Math.min(capByDays, paidTowardCurrentMonth - rentBreakdown.proratedCurrentMonthRent);
+      }
+    } else if (availableAdvanceBalance > 0) {
+      // Unbilled month with prepaid advance rent: prepaid advance covers occupied days first
+      if (availableAdvanceBalance >= rentBreakdown.proratedCurrentMonthRent) {
+        currentMonthRentDue = 0;
+        const prepaidPool = Math.min(applicableMonthlyRent, availableAdvanceBalance);
+        const capByDays = Math.round((prepaidPool * eligibleRemainingDays) / totalDaysInMonth);
+        eligibleUnusedAdvanceRefund = Math.min(capByDays, Math.max(0, availableAdvanceBalance - rentBreakdown.proratedCurrentMonthRent));
+      } else {
+        currentMonthRentDue = Math.max(0, rentBreakdown.proratedCurrentMonthRent - availableAdvanceBalance);
+        eligibleUnusedAdvanceRefund = 0;
+      }
+    } else {
+      // No prepaid rent and unbilled month: charge occupied days only; never refund unpaid rent
+      currentMonthRentDue = rentBreakdown.proratedCurrentMonthRent;
+      eligibleUnusedAdvanceRefund = 0;
+    }
+
     const totalGrossDues =
       previousBillsDue +
       currentMonthRentDue +
@@ -5493,14 +5527,13 @@
       waterCharge +
       otherCharges;
 
-    const totalRentAndAdvanceCredits =
-      availableAdvanceBalance +
-      availableAdvanceCredits +
-      currentMonthOverbillCredit;
+    // Default PG Rule: Advance Rent Refund toggle is OFF by default.
+    const refundUnusedAdvanceRent = Boolean(payload.refundUnusedAdvanceRent);
+    const refundableAdvanceBalance = refundUnusedAdvanceRent ? eligibleUnusedAdvanceRefund : 0;
 
-    const advanceAndCreditsAppliedToDues = Math.min(totalGrossDues, totalRentAndAdvanceCredits);
-    const remainingDuesAfterAdvance = Math.max(0, totalGrossDues - advanceAndCreditsAppliedToDues);
-    const unusedAdvanceExcess = Math.max(0, totalRentAndAdvanceCredits - advanceAndCreditsAppliedToDues);
+    // Advance Rent is NOT automatically used to settle old outstanding bills.
+    const advanceAndCreditsAppliedToDues = 0;
+    const remainingDuesAfterAdvance = totalGrossDues;
 
     // Security Deposit is NEVER silently consumed without explicit settlement flag
     const adjustDepositAgainstDues = payload.adjustDepositAgainstDues !== undefined
@@ -5511,9 +5544,8 @@
       : 0;
 
     const netDueFromTenant = Math.max(0, remainingDuesAfterAdvance - depositAdjustedToDues);
-    const refundableAdvanceBalance = unusedAdvanceExcess;
     const refundableDepositBalance = Math.max(0, securityDepositHeld - depositAdjustedToDues);
-    const totalRefundableToTenant = refundableAdvanceBalance + refundableDepositBalance;
+    const totalRefundableToTenant = refundableDepositBalance + refundableAdvanceBalance;
 
     const netDirection = netDueFromTenant > 0
       ? 'collect'
@@ -5534,13 +5566,20 @@
       electricityUnitsConsumed,
       finalWaterReading,
       rentBreakdown,
+      applicableMonthlyRent,
+      totalDaysInMonth,
+      occupiedDays: rentBreakdown.occupiedDays,
+      eligibleRemainingDays,
+      dailyRent,
+      refundUnusedAdvanceRent,
+      eligibleUnusedAdvanceRefund,
       previousBillsDue,
       priorOutstandingBillIds: priorOutstandingBills.map(b => b.id),
       currentMonthAlreadyBilled,
       existingVacatingMonthBillId: existingVacatingMonthBill ? existingVacatingMonthBill.id : null,
       existingVacatingMonthBillNumber: existingVacatingMonthBill ? existingVacatingMonthBill.billNumber : null,
       currentMonthRentDue,
-      currentMonthOverbillCredit,
+      currentMonthOverbillCredit: eligibleUnusedAdvanceRefund,
       pendingTransferAdjustmentCharge,
       electricityCharge,
       waterCharge,
@@ -5548,10 +5587,10 @@
       totalGrossDues,
       availableAdvanceBalance,
       availableAdvanceCredits,
-      totalRentAndAdvanceCredits,
+      totalRentAndAdvanceCredits: eligibleUnusedAdvanceRefund,
       advanceAndCreditsAppliedToDues,
       remainingDuesAfterAdvance,
-      unusedAdvanceExcess,
+      unusedAdvanceExcess: refundableAdvanceBalance,
       securityDepositHeld,
       adjustDepositAgainstDues,
       depositAdjustedToDues,
@@ -5631,11 +5670,12 @@
       collectedAmount = rawCollect;
       pendingBalanceAfterCheckout = Math.max(0, netDueFromTenant - rawCollect);
       settlementStatus = pendingBalanceAfterCheckout === 0 ? 'collected_settled' : 'pending_collection';
-    } else if (totalRefundableToTenant > 0) {
+    }
+    if (totalRefundableToTenant > 0) {
       if (rawAction === 'adjust' && payload.carryForwardExcessAsCredit === true) {
         carriedCreditAmount = totalRefundableToTenant;
-        paymentMethod = 'Credit Adjustment';
-        settlementStatus = 'adjusted_credit';
+        paymentMethod = paymentMethod || 'Credit Adjustment';
+        if (netDueFromTenant === 0) settlementStatus = 'adjusted_credit';
       } else {
         const rawRefund = payload.refundAmount !== undefined && payload.refundAmount !== ''
           ? Number(payload.refundAmount)
@@ -5650,7 +5690,9 @@
         refundedDepositAmount = Math.min(refundableDepositBalance, rawRefund);
         refundedAdvanceAmount = Math.max(0, Math.min(refundableAdvanceBalance, rawRefund - refundedDepositAmount));
         carriedCreditAmount = Math.max(0, totalRefundableToTenant - rawRefund);
-        settlementStatus = carriedCreditAmount > 0 ? 'partially_refunded' : 'refunded_settled';
+        if (netDueFromTenant === 0) {
+          settlementStatus = carriedCreditAmount > 0 ? 'partially_refunded' : 'refunded_settled';
+        }
       }
     }
 
@@ -5696,6 +5738,10 @@
         previousBillsDue: preview.previousBillsDue,
         currentMonthRentDue: preview.currentMonthRentDue,
         currentMonthOverbillCredit,
+        refundUnusedAdvanceRent: preview.refundUnusedAdvanceRent,
+        eligibleRemainingDays: preview.eligibleRemainingDays,
+        dailyRent: preview.dailyRent,
+        eligibleUnusedAdvanceRefund: preview.eligibleUnusedAdvanceRefund,
         pendingTransferAdjustmentCharge: preview.pendingTransferAdjustmentCharge,
         electricityCharge: preview.electricityCharge,
         waterCharge: preview.waterCharge,
@@ -5820,6 +5866,68 @@
     const availableCredits = (pgState.pgAdvanceCredits || []).filter(c => c.pgTenantId === tenant.id && c.status === 'available');
     const pendingAdjustments = (pgState.pgTransferAdjustments || []).filter(a => a.pgTenantId === tenant.id && a.status === 'pending');
 
+    // Reconcile settled dues FIFO against outstanding PG bills (without altering historical rent/previousDue)
+    const tenantBillsRaw = (pgState.pgBills || []).filter(b => b.pgTenantId === tenant.id && b.status !== 'cancelled');
+    const decoratedAllBills = decoratePgBillsForTenant(tenantBillsRaw);
+    const eligibleBillsForSettlement = decoratedAllBills.filter(b =>
+      b.billingMonth <= vacatingMonth &&
+      (b.currentBillRemaining > 0 || (decoratedAllBills[0] && b.id === decoratedAllBills[0].id && b.previousDueRemaining > 0))
+    );
+
+    const totalFundsSettlingDues = depositAdjustedToDues + collectedAmount;
+    let remainingToAllocateToBills = totalFundsSettlingDues;
+    const billSettlementMutations = [];
+
+    for (const decBill of eligibleBillsForSettlement) {
+      if (remainingToAllocateToBills <= 0) break;
+      const origDoc = tenantBillsRaw.find(b => b.id === decBill.id);
+      if (!origDoc) continue;
+      if (origDoc.vacateSettlementId && origDoc.vacateSettlementId === vacateId) continue;
+
+      const isOldestWithPriorOpening = decoratedAllBills[0] && decBill.id === decoratedAllBills[0].id && decBill.previousDueRemaining > 0;
+      const capOnThisBill = isOldestWithPriorOpening
+        ? (decBill.currentBillRemaining + decBill.previousDueRemaining)
+        : decBill.currentBillRemaining;
+      const settledSlice = Math.min(remainingToAllocateToBills, capOnThisBill);
+      if (settledSlice <= 0) continue;
+
+      remainingToAllocateToBills -= settledSlice;
+      const nextPaidAmount = Number(origDoc.paidAmount || 0) + settledSlice;
+      const targetCap = (decoratedAllBills[0] && origDoc.id === decoratedAllBills[0].id) ? decBill.totalPayable : decBill.netCurrentRent;
+      const nextRemainingAmount = Math.max(0, targetCap - nextPaidAmount);
+      const nextPaymentStatus = nextRemainingAmount === 0 ? 'paid' : 'partial';
+
+      billSettlementMutations.push({
+        billId: origDoc.id,
+        billNumber: origDoc.billNumber,
+        billingMonth: origDoc.billingMonth,
+        originalRemaining: capOnThisBill,
+        settledAmount: settledSlice,
+        nextPaidAmount,
+        nextRemainingAmount,
+        nextPaymentStatus,
+        nextVacateSettledAmount: Number(origDoc.vacateSettledAmount || 0) + settledSlice
+      });
+    }
+
+    const billAllocationsSummary = billSettlementMutations.map(m => ({
+      billId: m.billId,
+      billNumber: m.billNumber,
+      billingMonth: m.billingMonth,
+      originalRemaining: m.originalRemaining,
+      settledAmount: m.settledAmount,
+      remainingAfterCheckout: m.nextRemainingAmount,
+      paymentStatusAfter: m.nextPaymentStatus
+    }));
+    vacateDoc.billSettlementAllocations = billAllocationsSummary;
+    if (billAllocationsSummary.length > 0) {
+      ledgerEntries.forEach(le => {
+        if (le.transactionType === 'checkout_advance_utilization' || le.transactionType === 'security_deposit_adjustment' || le.transactionType === 'checkout_due_collection') {
+          le.settledBills = billAllocationsSummary;
+        }
+      });
+    }
+
     const advanceUtilizedFromStanding = Math.min(availableAdvanceBalance, advanceAndCreditsAppliedToDues);
     const tenantPatch = {
       status: 'vacated',
@@ -5846,7 +5954,13 @@
       const vacateRef = fbDb.collection('pg_vacates').doc(vacateId);
 
       await fbDb.runTransaction(async (tx) => {
-        const [tSnap, bSnap, vSnap] = await Promise.all([tx.get(tenantRef), tx.get(bedRef), tx.get(vacateRef)]);
+        const billRefs = billSettlementMutations.map(m => fbDb.collection('pg_bills').doc(m.billId));
+        const [tSnap, bSnap, vSnap, ...billSnaps] = await Promise.all([
+          tx.get(tenantRef),
+          tx.get(bedRef),
+          tx.get(vacateRef),
+          ...billRefs.map(r => tx.get(r))
+        ]);
         if (!tSnap.exists) throw new Error('Tenant record no longer exists.');
         const tData = tSnap.data() || {};
         if (tData.ownerId !== ownerId) throw new Error('Unauthorized owner access.');
@@ -5856,6 +5970,13 @@
           throw new Error('Bed occupancy changed concurrently. Refresh and try again.');
         }
 
+        // Guard against duplicate settlement on already-settled bills
+        billSnaps.forEach((bs, idx) => {
+          if (bs.exists && bs.data().vacateSettlementId === vacateId) {
+            throw new Error(`Bill ${billSettlementMutations[idx].billNumber} already reconciled for this checkout.`);
+          }
+        });
+
         tx.update(bedRef, {
           status: 'vacant',
           currentTenantId: null,
@@ -5864,6 +5985,20 @@
         });
         tx.update(tenantRef, tenantPatch);
         tx.set(vacateRef, vacateDoc);
+
+        billSettlementMutations.forEach((m, idx) => {
+          tx.update(billRefs[idx], {
+            paidAmount: m.nextPaidAmount,
+            remainingAmount: m.nextRemainingAmount,
+            paymentStatus: m.nextPaymentStatus,
+            settledViaVacate: true,
+            vacateSettlementId: vacateId,
+            vacateSettlementNumber: vacateNumber,
+            vacateSettledAmount: m.nextVacateSettledAmount,
+            vacateSettledAt: now,
+            updatedAt: now
+          });
+        });
 
         availableCredits.forEach(c => {
           tx.update(fbDb.collection('pg_advance_credits').doc(c.id), {
@@ -5938,6 +6073,25 @@
       });
       pgState.pgVacates.push({ id: vacateId, ...vacateDoc });
     }
+
+    // Apply bill settlement mutations in local pgState consistently
+    billSettlementMutations.forEach(m => {
+      const bIdx = (pgState.pgBills || []).findIndex(b => b.id === m.billId);
+      if (bIdx !== -1) {
+        pgState.pgBills[bIdx] = {
+          ...pgState.pgBills[bIdx],
+          paidAmount: m.nextPaidAmount,
+          remainingAmount: m.nextRemainingAmount,
+          paymentStatus: m.nextPaymentStatus,
+          settledViaVacate: true,
+          vacateSettlementId: vacateId,
+          vacateSettlementNumber: vacateNumber,
+          vacateSettledAmount: m.nextVacateSettledAmount,
+          vacateSettledAt: now,
+          updatedAt: now
+        };
+      }
+    });
 
     if (!pgState.pgVacates.some(v => v.id === vacateId)) {
       pgState.pgVacates.push({ id: vacateId, ...vacateDoc });

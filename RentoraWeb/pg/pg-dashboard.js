@@ -3807,6 +3807,7 @@
       electricityChargeOverride: '',
       ownerNotes: '',
       adjustDepositAgainstDues: true,
+      refundUnusedAdvanceRent: false,
       settlementAction: '',
       paymentMethod: 'UPI',
       transactionReference: '',
@@ -3832,7 +3833,8 @@
           waterCharge: s.waterCharge,
           otherCharges: s.otherCharges,
           electricityCharge: s.electricityChargeOverride,
-          adjustDepositAgainstDues: s.adjustDepositAgainstDues
+          adjustDepositAgainstDues: s.adjustDepositAgainstDues,
+          refundUnusedAdvanceRent: s.refundUnusedAdvanceRent
         }),
         error: null
       };
@@ -3853,25 +3855,38 @@
     const breakdownHtml = error
       ? `<div class="pg-alert-banner pg-alert-error" style="margin-top:10px;">${esc(error)}</div>`
       : `
-        <div style="margin-top:12px;padding:12px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;">
-          <div style="font-size:0.8rem;font-weight:800;color:#0F172A;margin-bottom:8px;">Final Settlement Breakdown (${preview.rentBreakdown.occupiedDays}/${preview.rentBreakdown.totalDaysInMonth} days in ${esc(preview.vacatingMonth)})</div>
+        <div id="pgVacateBreakdownBox" style="margin-top:10px;padding:12px;border-radius:12px;background:#F8FAFC;border:1px solid #E2E8F0;">
+          <div style="font-size:0.8rem;font-weight:800;color:#0F172A;margin-bottom:8px;">Final Settlement Breakdown (${preview.occupiedDays}/${preview.totalDaysInMonth} occupied days in ${esc(preview.vacatingMonth)})</div>
           <div style="display:grid;grid-template-columns:1fr auto;gap:5px 12px;font-size:0.82rem;">
             <span>Previous Outstanding Bills</span><strong>${formatInr(preview.previousBillsDue)}</strong>
-            <span>Current Month Rent (${preview.currentMonthAlreadyBilled ? 'Remaining on Bill' : 'Prorated'})</span><strong>${formatInr(preview.currentMonthRentDue)}</strong>
+            <span>Current Outstanding Rent</span><strong>${formatInr(preview.currentMonthRentDue)}</strong>
             ${preview.pendingTransferAdjustmentCharge > 0 ? `<span>Pending Transfer Pro-Rata Charge</span><strong>${formatInr(preview.pendingTransferAdjustmentCharge)}</strong>` : ''}
             <span>Electricity Charge</span><strong>${formatInr(preview.electricityCharge)}</strong>
             <span>Water &amp; Other Charges</span><strong>${formatInr(preview.waterCharge + preview.otherCharges)}</strong>
-            <span style="border-top:1px solid #CBD5E1;padding-top:4px;font-weight:700;">Total Gross Dues</span><strong style="border-top:1px solid #CBD5E1;padding-top:4px;">${formatInr(preview.totalGrossDues)}</strong>
-            <span style="color:#15803D;">Standing Advance + Credits${preview.currentMonthOverbillCredit > 0 ? ' + Overbill Credit' : ''}</span><strong style="color:#15803D;">-${formatInr(preview.advanceAndCreditsAppliedToDues)}</strong>
-            <span style="color:#4F46E5;">Security Deposit Held: ${formatInr(preview.securityDepositHeld)}</span>
-            <strong style="color:#4F46E5;">Adjusted: -${formatInr(preview.depositAdjustedToDues)}</strong>
+            <span style="border-top:1px solid #CBD5E1;padding-top:4px;font-weight:700;">Total Eligible Dues</span><strong style="border-top:1px solid #CBD5E1;padding-top:4px;">${formatInr(preview.totalGrossDues)}</strong>
+            <span style="color:#4F46E5;">Security Deposit Held</span><strong style="color:#4F46E5;">${formatInr(preview.securityDepositHeld)}</strong>
+            <span style="color:#4F46E5;">Security Deposit Adjusted</span><strong style="color:#4F46E5;">-${formatInr(preview.depositAdjustedToDues)}</strong>
+            <span style="color:#15803D;">Net Security Deposit Refund</span><strong style="color:#15803D;">${formatInr(preview.refundableDepositBalance)}</strong>
+            ${preview.refundUnusedAdvanceRent ? `
+              <span style="border-top:1px dashed #CBD5E1;padding-top:4px;">Applicable Monthly Rent</span><strong style="border-top:1px dashed #CBD5E1;padding-top:4px;">${formatInr(preview.applicableMonthlyRent)}</strong>
+              <span>Total Billing Month Days</span><strong>${preview.totalDaysInMonth} days</strong>
+              <span>Eligible Remaining Days</span><strong>${preview.eligibleRemainingDays} days</strong>
+              <span>Daily Rent</span><strong>₹${Number(preview.dailyRent || 0).toFixed(2)}/day</strong>
+              <span style="color:#0284C7;font-weight:700;">Unused Advance Rent Refund</span><strong style="color:#0284C7;">${formatInr(preview.refundableAdvanceBalance)}</strong>
+            ` : `
+              <span>Advance Rent Refund</span><strong>₹0</strong>
+            `}
+            ${preview.netDueFromTenant > 0 ? `<span style="color:#DC2626;font-weight:700;">Remaining Collectible</span><strong style="color:#DC2626;">${formatInr(preview.netDueFromTenant)}</strong>` : ''}
           </div>
           <div style="margin-top:10px;padding-top:8px;border-top:1.5px solid #CBD5E1;display:flex;justify-content:space-between;align-items:center;font-size:0.94rem;">
-            ${preview.netDueFromTenant > 0
-              ? `<strong style="color:#DC2626;">Net Payable by Tenant</strong><strong style="color:#DC2626;font-size:1.05rem;">${formatInr(preview.netDueFromTenant)}</strong>`
-              : preview.totalRefundableToTenant > 0
-                ? `<strong style="color:#16A34A;">Net Refundable to Tenant (Adv ${formatInr(preview.refundableAdvanceBalance)} + Dep ${formatInr(preview.refundableDepositBalance)})</strong><strong style="color:#16A34A;font-size:1.05rem;">${formatInr(preview.totalRefundableToTenant)}</strong>`
-                : `<strong style="color:#0F172A;">Net Balance</strong><strong style="color:#16A34A;">₹0 (Settled)</strong>`}
+            ${preview.totalRefundableToTenant > 0
+              ? `<strong style="color:#16A34A;">${preview.refundUnusedAdvanceRent ? 'Final Combined Refund' : 'Final Refund'}</strong><strong style="color:#16A34A;font-size:1.05rem;">${formatInr(preview.totalRefundableToTenant)}</strong>`
+              : preview.netDueFromTenant > 0
+                ? `<strong style="color:#DC2626;">Remaining Collectible</strong><strong style="color:#DC2626;font-size:1.05rem;">${formatInr(preview.netDueFromTenant)}</strong>`
+                : `<strong style="color:#0F172A;">Final Refund</strong><strong style="color:#16A34A;">₹0 (Settled)</strong>`}
+          </div>
+          <div style="margin-top:8px;font-size:0.75rem;color:#475569;line-height:1.4;">
+            Advance Rent is normally non-refundable. You may optionally choose to refund unused prepaid rent for the remaining days. Security Deposit is calculated separately after eligible outstanding dues adjustment.
           </div>
         </div>
       `;
@@ -3895,8 +3910,8 @@
           <div class="pg-profile-kv"><span>PG • Room • Bed</span><strong>${esc(s.pgName)} • Rm ${esc(s.roomNumber)} • ${esc(s.bedNumber)}</strong></div>
           <div class="pg-profile-kv"><span>Vacating Date</span><strong>${esc(s.vacatingDate)}</strong></div>
           <div class="pg-profile-kv"><span>Prorated Final Rent</span><strong>${formatInr(preview.rentBreakdown.proratedCurrentMonthRent)}</strong></div>
-          <div class="pg-profile-kv"><span>Pending Previous Dues</span><strong>${formatInr(preview.previousBillsDue)}</strong></div>
-          <div class="pg-profile-kv"><span>Advance Applied / Refund</span><strong>${formatInr(preview.advanceAndCreditsAppliedToDues)} / ${formatInr(preview.refundableAdvanceBalance)}</strong></div>
+          <div class="pg-profile-kv"><span>Total Eligible Dues</span><strong>${formatInr(preview.totalGrossDues)}</strong></div>
+          <div class="pg-profile-kv"><span>Optional Advance Rent Refund</span><strong>${formatInr(preview.refundableAdvanceBalance)}</strong></div>
           <div class="pg-profile-kv"><span>Deposit Adjusted / Refund</span><strong>${formatInr(preview.depositAdjustedToDues)} / ${formatInr(preview.refundableDepositBalance)}</strong></div>
           <div class="pg-profile-kv"><span>Net Settlement Action</span><strong style="color:#4F46E5;">${esc(actionLabel)}</strong></div>
         </div>
@@ -3952,6 +3967,11 @@
           <label style="display:flex;align-items:center;gap:8px;font-size:0.82rem;font-weight:600;cursor:pointer;">
             <input type="checkbox" id="pgVacateAdjustDeposit" ${s.adjustDepositAgainstDues ? 'checked' : ''} onchange="updatePgVacateField('adjustDepositAgainstDues', this.checked, true)">
             Explicitly allow Security Deposit adjustment against unpaid checkout dues
+          </label>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.82rem;font-weight:600;cursor:pointer;color:#0F172A;">
+            <input type="checkbox" id="pgVacateRefundAdvanceToggle" ${s.refundUnusedAdvanceRent ? 'checked' : ''} onchange="updatePgVacateField('refundUnusedAdvanceRent', this.checked, true)">
+            Also refund unused Advance Rent for remaining days?
           </label>
 
           ${breakdownHtml}
@@ -4044,6 +4064,7 @@
         otherCharges: s.otherCharges,
         electricityCharge: s.electricityChargeOverride,
         adjustDepositAgainstDues: s.adjustDepositAgainstDues,
+        refundUnusedAdvanceRent: s.refundUnusedAdvanceRent,
         settlementAction: s.settlementAction,
         paymentMethod: s.paymentMethod,
         transactionReference: s.transactionReference,
@@ -4804,6 +4825,11 @@
         </div>
 
         <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;padding:12px 14px;">
+          ${decorated.settledViaVacate ? `
+            <div class="pg-alert-banner pg-alert-info" style="margin-bottom:10px;font-size:0.82rem;">
+              Settled via Bed Vacate Checkout <strong>${esc(decorated.vacateSettlementNumber || decorated.vacateSettlementId || '')}</strong> (${formatInr(decorated.vacateSettledAmount)} reconciled).
+            </div>
+          ` : ''}
           <div style="font-weight:800;font-size:0.9rem;color:#0F172A;margin-bottom:8px;">Bill Payment History (${payments.length})</div>
           ${payments.length === 0 ? `<div class="pg-empty-box" style="padding:16px;">No payments collected against this bill yet.</div>` : `
             <div class="pg-table-wrap" style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;overflow-x:auto;">
